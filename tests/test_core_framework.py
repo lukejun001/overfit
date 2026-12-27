@@ -213,3 +213,18 @@ def test_live_trading_is_disabled_and_no_adapter_can_place_orders():
     for adapter_id in adapters.adapter_ids():
         exposed = [m for m in safety.FORBIDDEN_ADAPTER_METHODS if hasattr(adapters.get(adapter_id), m)]
         assert not exposed, f"{adapter_id} exposes order/transfer methods: {exposed}"
+
+
+def test_no_trade_band_skips_small_resizes_but_never_entries_or_exits():
+    from mqlab.costs import CostModel
+    from mqlab.engines.vector import run_weights
+    px = closes(n=200, cols=("A", "B"))
+    w = pd.DataFrame(0.5, index=px.index, columns=px.columns)            # rebalance to 50/50 every bar
+    w.iloc[150:, 0] = 0.0                                                # then close A
+    cost = CostModel(fee_bps=10.0)
+    plain = run_weights(px, w, cost, capital=1e5)
+    banded = run_weights(px, w, cost, capital=1e5, band=0.05)
+    assert banded.n_trades < plain.n_trades / 5                          # daily drift is too small to cross a 5 % band
+    assert banded.costs["fees"] < plain.costs["fees"]
+    assert banded.weights.iloc[-1, 0] == 0.0                             # the exit still happened
+    assert run_weights(px, w, cost, capital=1e5, band=0.0).metrics == plain.metrics   # band 0 changes nothing

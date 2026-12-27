@@ -32,7 +32,8 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
                 volumes: pd.DataFrame | None = None, funding: pd.DataFrame | None = None, multipliers: Mapping[str, float] | None = None,
                 capital: float = 1_000_000.0,
                 periods_per_year: float = 252.0, lag: int = 1, tolerance: float = 1e-4, meta: dict | None = None,
-                gross_target_limit: float | None = None, bars_per_day: float = 1.0, spreads: pd.DataFrame | None = None) -> BacktestResult:
+                gross_target_limit: float | None = None, bars_per_day: float = 1.0, spreads: pd.DataFrame | None = None,
+                band: float = 0.0) -> BacktestResult:
     """Simulate holding `weights` (fractions of equity per column; negative = short) on `prices` (closes).
 
     `volumes` are unit volumes per bar (same columns) and switch on the liquidity constraint and impact.
@@ -47,9 +48,14 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
     `spreads` are half-spreads in basis points per bar (same columns), for venues whose spread changed over the years.
     Where a value is given it replaces the cost model's `half_spread_bps` for a trade on that bar; where it is NaN (or
     no frame is given) the cost model's figure is charged. Values are matched on the exact bar: nothing is filled.
+    `band` is a no-trade band, in fractions of equity: a position that is already held on the same side as its target is
+    resized only when the gap is at least `band`. Opening, closing and reversing a position always trade, so the band
+    changes how often a rule rebalances, never what it decides. 0 (the default) leaves every result as it was.
     """
     if lag < 0:
         raise ValueError("lag must be >= 0")
+    if band < 0:
+        raise ValueError("band must be >= 0")
     prices = prices.sort_index()
     cols = list(prices.columns)
     extra = [c for c in weights.columns if c not in cols]
@@ -132,6 +138,9 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
                 if requested > budget:
                     target[instructed] *= budget / requested
             trading = np.abs(target - drift) >= tolerance   # ignore dust: differences below the rebalance tolerance are not traded
+            if band > 0:     # no-trade band: only resizing inside an open position on the same side is suppressed
+                resize = (np.sign(target) == np.sign(drift)) & (target != 0)
+                trading &= ~resize | (np.abs(target - drift) >= band)
             dollar_volume = None if V is None else np.where(positive[t] & np.isfinite(V[t]), V[t] * np.where(positive[t], P[t], 0.0) * unit_value, 0.0)
 
             def plan(goal: np.ndarray) -> tuple[np.ndarray, float, float, float]:
@@ -186,7 +195,7 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
     return BacktestResult(
         engine="vector", fidelity="bars", equity=pd.Series(equity_path, index=idx, name="equity"), returns=returns, metrics=metrics,
         costs=totals, n_trades=n_trades, weights=pd.DataFrame(held_path, index=idx, columns=cols), turnover=turnover,
-        meta={"capital": capital, "lag": lag, "tolerance": tolerance, "periods_per_year": periods_per_year, "liquidity_constrained": V is not None,
+        meta={"capital": capital, "lag": lag, "tolerance": tolerance, **({"band": band} if band else {}), "periods_per_year": periods_per_year, "liquidity_constrained": V is not None,
               "funding_applied": bool(F is not None and funded.any()), "positions_settled_at_series_end": n_settled, "positions_closed_at_nonpositive_price": n_liquidated,
               "cost_models": {c: mdl.describe() for c, mdl in zip(cols, models)},
               **({} if S is None else {"trades_at_dated_half_spread": n_dated}), **(meta or {})})

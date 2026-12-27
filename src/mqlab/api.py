@@ -65,14 +65,14 @@ class BacktestInputs:
                 "data_manifests": self.prices.attrs.get("manifests", []), "liquidity_data": self.volumes is not None}
 
     def run(self, weights: pd.DataFrame, strategy: str, params: Mapping[str, Any], capital: float | None = None,
-            lag: int = 1, *, gross_target_limit: float | None = None) -> BacktestResult:
+            lag: int = 1, *, gross_target_limit: float | None = None, band: float = 0.0) -> BacktestResult:
         """`capital` defaults to `costs.account_size` in lab.toml: minimum fees weigh on a small account and market impact
         on a large one, so a result only describes an account of about the size it was run at."""
         capital = float(settings.get("costs", "account_size")) if capital is None else capital
         return vector.run_weights(self.prices, weights, self.models, volumes=self.volumes, funding=self.funding,
                                   multipliers=self.multipliers, capital=capital, periods_per_year=self.periods_per_year,
                                   lag=lag, meta=self.metadata(strategy, params), gross_target_limit=gross_target_limit,
-                                  bars_per_day=self.bars_per_day, spreads=self.spreads)
+                                  bars_per_day=self.bars_per_day, spreads=self.spreads, band=band)
 
 
 class Lab:
@@ -130,7 +130,7 @@ class Lab:
 
     def backtest(self, strategy: str, instruments: Sequence[str], start: Any = None, end: Any = None, interval: str = "1d",
                  params: Mapping[str, Any] | None = None, engine: str = "vector", capital: float | None = None, lag: int = 1,
-                 liquidity: bool = True, costs: Mapping[str, CostModel] | CostModel | None = None) -> BacktestResult:
+                 liquidity: bool = True, costs: Mapping[str, CostModel] | CostModel | None = None, band: float = 0.0) -> BacktestResult:
         """Run a registered strategy on real cached history with each venue's own cost model."""
         instruments = list(instruments)
         params = strategies.validate_params(strategy, dict(params or {}))
@@ -142,8 +142,10 @@ class Lab:
             ctx["funding"] = data.funding
         weights = strategies.run(strategy, data.prices, ctx, **params)
         if engine == "vector":
-            return data.run(weights, strategy, params, capital, lag)
+            return data.run(weights, strategy, params, capital, lag, band=band)
         if engine == "nautilus":
+            if band:
+                raise ValueError("the no-trade band is applied by the vector engine only")
             from mqlab.engines import nautilus
             meta = data.metadata(strategy, params)
             if data.funding is not None:
