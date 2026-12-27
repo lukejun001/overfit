@@ -166,6 +166,50 @@ def basis_carry(closes: pd.DataFrame, ctx: dict, lookback: int = 7, threshold_bp
     return pd.DataFrame({spot: 0.5 * on, perp: -0.5 * on}, index=closes.index)
 
 
+def _month_starts(index: pd.DatetimeIndex) -> np.ndarray:
+    """True on the first bar of each calendar month (known on the bar itself: no look-ahead)."""
+    months = index.year.to_numpy() * 12 + index.month.to_numpy()
+    return np.r_[False, months[1:] != months[:-1]]
+
+
+def _centred_rank(frame: pd.DataFrame) -> pd.DataFrame:
+    """Rank across instruments on each bar, from -1 (lowest) to +1 (highest). It averages exactly zero, so a long-short book
+    built on it carries no hidden long tilt. Bars with fewer than three values have no meaningful rank and are NaN."""
+    n = frame.notna().sum(axis=1)
+    n = n.where(n >= 3)
+    return frame.rank(axis=1).sub(1.0).mul(2.0).div(n - 1.0, axis=0) - 1.0
+
+
+@strategy("Multi-premia blend across asset classes, rebalanced monthly: the average of three published, slow signals per instrument "
+          "(12-month time-series trend; 12-1 month cross-sectional momentum; 5-year cross-sectional reversal as a value proxy), each "
+          "position sized by the inverse of its 60-day volatility and the book scaled to 1.0 gross. With long_only the blend tilts a "
+          "risk-parity long book instead of going short. Fixed settings from the literature (Moskowitz-Ooi-Pedersen 2012, "
+          "Asness-Moskowitz-Pedersen 2013): nothing to tune, so nothing is chosen on the data.",
+          {"long_only": (False, True)}, min_instruments=4, family="risk_premia")
+def risk_premia_blend(closes: pd.DataFrame, ctx: dict, long_only: bool = False) -> pd.DataFrame:
+    ppy = float(ctx.get("periods_per_year", 252.0))
+    year, month = int(round(ppy)), int(round(ppy / 12))
+    px = closes.where(closes > 0)
+    trend = np.sign(px / px.shift(year) - 1.0)                                  # +1 / -1
+    mom_raw = px.shift(month) / px.shift(year) - 1.0                            # 12-1: skip the last month (short-term reversal)
+    val_raw = -(px / px.shift(5 * year) - 1.0)                                  # cheap after five years of losses
+    parts = [trend, _centred_rank(mom_raw), _centred_rank(val_raw)]
+    blend = sum(p.fillna(0.0) for p in parts) / sum(p.notna().astype(float) for p in parts).replace(0, np.nan)
+    vol = px.pct_change(fill_method=None).rolling(60, min_periods=40).std(ddof=1) * np.sqrt(ppy)
+    inv = (1.0 / vol).replace([np.inf, -np.inf], np.nan)
+    if long_only:
+        raw = inv * (1.0 + blend.clip(-1.0, 1.0))                               # risk parity, tilted 0x .. 2x by the blend
+    else:
+        raw = inv * blend
+    raw = raw.where(trend.notna() & inv.notna())
+    gross = raw.abs().sum(axis=1).replace(0, np.nan)
+    weights = raw.div(gross, axis=0)
+    out = pd.DataFrame(np.nan, index=closes.index, columns=closes.columns)      # NaN = hold between rebalances
+    rebalance = _month_starts(closes.index) & weights.notna().any(axis=1).to_numpy()
+    out.iloc[rebalance] = weights.iloc[rebalance].fillna(0.0).to_numpy()
+    return out
+
+
 def run(name: str, closes: pd.DataFrame, ctx: dict | None = None, **params: Any) -> pd.DataFrame:
     spec = STRATEGIES[name]
     ctx = ctx or {}

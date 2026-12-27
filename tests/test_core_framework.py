@@ -81,7 +81,9 @@ def test_every_strategy_returns_bounded_finite_weights_and_never_peeks(name):
     px = closes(cols=("A", "B") if spec.max_instruments == 2 else ("A", "B", "C", "D"))
     w = strategies.run(name, px, {"periods_per_year": 252.0})
     assert list(w.columns) == list(px.columns) and not np.isinf(w.to_numpy()).any()
-    assert w.isna().to_numpy().any() == (name == "buy_and_hold")    # only the hold-and-drift benchmark may leave gaps (NaN = hold)
+    # NaN = hold: only the hold-and-drift benchmark and rules that rebalance on a schedule may leave gaps
+    if name not in ("buy_and_hold", "risk_premia_blend"):
+        assert not w.isna().to_numpy().any()
     assert w.abs().sum(axis=1).max() <= 2.0 + 1e-9
     cut = 200  # weights up to `cut` must not change when the future is removed
     w_past = strategies.run(name, px.iloc[:cut], {"periods_per_year": 252.0})
@@ -228,3 +230,12 @@ def test_no_trade_band_skips_small_resizes_but_never_entries_or_exits():
     assert banded.costs["fees"] < plain.costs["fees"]
     assert banded.weights.iloc[-1, 0] == 0.0                             # the exit still happened
     assert run_weights(px, w, cost, capital=1e5, band=0.0).metrics == plain.metrics   # band 0 changes nothing
+
+
+def test_centred_rank_averages_zero_on_every_bar():
+    nan = float("nan")
+    frame = pd.DataFrame([[4.0, 1.0, 3.0, 2.0], [5.0, nan, 1.0, 3.0], [2.0, 2.0, 1.0, 3.0], [1.0, nan, nan, 2.0]], columns=list("ABCD"))
+    r = strategies._centred_rank(frame)
+    assert r.iloc[0].tolist() == pytest.approx([1.0, -1.0, 1 / 3, -1 / 3])
+    assert r.iloc[:3].mean(axis=1).tolist() == pytest.approx([0.0, 0.0, 0.0])      # also with a gap and with ties
+    assert r.iloc[3].isna().all()                                                  # two values: no meaningful rank

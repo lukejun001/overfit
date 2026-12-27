@@ -1,0 +1,317 @@
+{
+  "B": [
+    {
+      "universe": "yahoo/multi_asset_etfs",
+      "verdict": "inconclusive",
+      "reason": "positive walk-forward (Sharpe 0.65) but deflated Sharpe 0.51 is below 0.95 after 67 ideas on the same assets (not distinguishable from luck); nothing is left after removing market exposure (betas to each instrument yahoo:SPY 0.02, yahoo:QQQ 0.10, yahoo:IWM 0.05, yahoo:EFA 0.08, yahoo:EEM 0.06, yahoo:TLT 0.12, yahoo:IEF 0.13, yahoo:LQD 0.18, yahoo:GLD 0.08, yahoo:VNQ 0.07, residual Sharpe -0.17)",
+      "test_sharpe": 0.6474499510333861,
+      "deflated_sharpe": 0.5081487719620554,
+      "best_params": {
+        "long_only": true
+      },
+      "benchmark_test_sharpe": 0.6971289666569143,
+      "beats_benchmark_out_of_sample": false,
+      "beta_to_buy_and_hold": 0.6631599983208964,
+      "sharpe_after_removing_market_exposure": -0.16795047732052865,
+      "share_of_parameter_sets_profitable_oos": 1.0,
+      "luck_bar_sharpe": 0.6418831470441164,
+      "best_test_max_drawdown": -0.2446637391621833,
+      "best_test_return": 1.022459899272771
+    },
+    {
+      "universe": "yahoo/futures_majors",
+      "verdict": "inconclusive",
+      "reason": "positive walk-forward (Sharpe 0.54) but deflated Sharpe 0.47 is below 0.95 after 62 ideas on the same assets (not distinguishable from luck); nothing is left after removing market exposure (betas to each instrument yahoo:ES=F 0.05, yahoo:NQ=F 0.13, yahoo:ZN=F 0.34, yahoo:GC=F 0.11, yahoo:CL=F 0.02, yahoo:SI=F 0.07, yahoo:HG=F 0.09, yahoo:ZC=F 0.08, residual Sharpe -0.10)",
+      "test_sharpe": 0.537439491022832,
+      "deflated_sharpe": 0.47373908937549897,
+      "best_params": {
+        "long_only": true
+      },
+      "benchmark_test_sharpe": 0.34330508955348193,
+      "beats_benchmark_out_of_sample": true,
+      "beta_to_buy_and_hold": 0.4407603068669055,
+      "sharpe_after_removing_market_exposure": -0.1018765924405401,
+      "share_of_parameter_sets_profitable_oos": 1.0,
+      "luck_bar_sharpe": 0.5531928018226996,
+      "best_test_max_drawdown": -0.2320051144957257,
+      "best_test_return": 1.4143424420369417
+    }
+  ],
+  "C": [
+    {
+      "hypothesis_id": 51,
+      "title": "Hedged BTC cash-and-carry: Binance spot long vs Hyperliquid perp short when funding is rich",
+      "params": {
+        "lookback": 30,
+        "threshold_bps_per_day": 2.0
+      },
+      "instruments": [
+        "binance_spot:BTCUSDT",
+        "binance_futures:BTCUSDT"
+      ],
+      "start": "2020-01-01 00:00:00+00:00",
+      "end": "2023-06-29 00:00:00+00:00",
+      "days": 1275,
+      "trades": 1324,
+      "sharpe": 5.561350617381685,
+      "total_return": 0.1911499990919754,
+      "max_drawdown": -0.015303753340651816,
+      "t_stat": 10.394148957242475,
+      "t_stat_after_removing_market_exposure": 10.50558631298865,
+      "needed_t_stat": 2.128045234184984,
+      "replicated": true,
+      "dates": "independent",
+      "verdict_before": "promising",
+      "verdict": "promising",
+      "costs": {
+        "fees": 793.8960406229324,
+        "spread_slippage_impact": 2387.1597970193425,
+        "funding": -12705.68301997188,
+        "borrow": 0.0,
+        "financing": 0.0
+      }
+    },
+    {
+      "hypothesis_id": 52,
+      "title": "Hedged ETH cash-and-carry: Binance spot long vs Hyperliquid perp short when funding is rich",
+      "params": {
+        "lookback": 30,
+        "threshold_bps_per_day": 1.0
+      },
+      "instruments": [
+        "binance_spot:ETHUSDT",
+        "binance_futures:ETHUSDT"
+      ],
+      "start": "2020-01-01 00:00:00+00:00",
+      "end": "2023-06-29 00:00:00+00:00",
+      "days": 1275,
+      "trades": 2008,
+      "sharpe": 7.348052125141966,
+      "total_return": 0.332565254846799,
+      "max_drawdown": -0.009768183963561383,
+      "t_stat": 13.733489144812507,
+      "t_stat_after_removing_market_exposure": 13.85943660494562,
+      "needed_t_stat": 2.2414027276049464,
+      "replicated": true,
+      "dates": "independent",
+      "verdict_before": "promising",
+      "verdict": "promising",
+      "costs": {
+        "fees": 1031.7155580875387,
+        "spread_slippage_impact": 1716.9767448757395,
+        "funding": -19655.59492218033,
+        "borrow": 0.0,
+        "financing": 0.0
+      }
+    }
+  ],
+  "A": {
+    "experiments_rerun": 1064,
+    "could_not_rerun": 223,
+    "gross_positive": 725,
+    "net_positive": 507,
+    "cost_killed": 218,
+    "cost_killed_rescued_by_band_0.02": 28,
+    "cost_killed_rescued_by_band_0.02_also_last_30pct": 10,
+    "median_turnover_cut_band_0.02": 0.08984325321938624,
+    "all_net_positive_with_band_0.02": 532,
+    "cost_killed_rescued_by_band_0.05": 44,
+    "cost_killed_rescued_by_band_0.05_also_last_30pct": 16,
+    "median_turnover_cut_band_0.05": 0.1565018817091789,
+    "all_net_positive_with_band_0.05": 543,
+    "cost_killed_rescued_by_band_0.1": 48,
+    "cost_killed_rescued_by_band_0.1_also_last_30pct": 20,
+    "median_turnover_cut_band_0.1": 0.20689560225213877,
+    "all_net_positive_with_band_0.1": 548,
+    "median_sharpe_gain_from_band_0.05": 0.030027631789962206,
+    "cost_killed_by_strategy": {
+      "vol_target_trend": 59,
+      "mean_reversion": 47,
+      "xs_momentum": 45,
+      "ma_cross": 40,
+      "ts_momentum": 22,
+      "pairs": 3,
+      "funding_carry": 2
+    },
+    "best_rescues_band_0.05": [
+      {
+        "experiment": 281,
+        "hypothesis": 15,
+        "strategy": "vol_target_trend",
+        "interval": "1d",
+        "gross_sharpe": 0.032,
+        "net_sharpe": -0.033,
+        "band0.05_sharpe": 0.375,
+        "band0.05_late_sharpe": -0.015
+      },
+      {
+        "experiment": 285,
+        "hypothesis": 15,
+        "strategy": "vol_target_trend",
+        "interval": "1d",
+        "gross_sharpe": 0.032,
+        "net_sharpe": -0.033,
+        "band0.05_sharpe": 0.375,
+        "band0.05_late_sharpe": -0.015
+      },
+      {
+        "experiment": 283,
+        "hypothesis": 15,
+        "strategy": "vol_target_trend",
+        "interval": "1d",
+        "gross_sharpe": 0.032,
+        "net_sharpe": -0.031,
+        "band0.05_sharpe": 0.332,
+        "band0.05_late_sharpe": -0.383
+      },
+      {
+        "experiment": 279,
+        "hypothesis": 15,
+        "strategy": "vol_target_trend",
+        "interval": "1d",
+        "gross_sharpe": 0.032,
+        "net_sharpe": -0.031,
+        "band0.05_sharpe": 0.332,
+        "band0.05_late_sharpe": -0.383
+      },
+      {
+        "experiment": 948,
+        "hypothesis": 49,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 1.245,
+        "net_sharpe": -0.14,
+        "band0.05_sharpe": 0.268,
+        "band0.05_late_sharpe": 0.8
+      },
+      {
+        "experiment": 937,
+        "hypothesis": 49,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 1.049,
+        "net_sharpe": -0.419,
+        "band0.05_sharpe": 0.238,
+        "band0.05_late_sharpe": -2.856
+      },
+      {
+        "experiment": 945,
+        "hypothesis": 49,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 1.7,
+        "net_sharpe": -0.176,
+        "band0.05_sharpe": 0.225,
+        "band0.05_late_sharpe": 0.369
+      },
+      {
+        "experiment": 950,
+        "hypothesis": 49,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 1.77,
+        "net_sharpe": -0.535,
+        "band0.05_sharpe": 0.21,
+        "band0.05_late_sharpe": 1.072
+      },
+      {
+        "experiment": 784,
+        "hypothesis": 41,
+        "strategy": "xs_momentum",
+        "interval": "1d",
+        "gross_sharpe": 0.244,
+        "net_sharpe": -0.103,
+        "band0.05_sharpe": 0.105,
+        "band0.05_late_sharpe": 0.298
+      },
+      {
+        "experiment": 635,
+        "hypothesis": 34,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 0.008,
+        "net_sharpe": -0.032,
+        "band0.05_sharpe": 0.097,
+        "band0.05_late_sharpe": -0.172
+      },
+      {
+        "experiment": 932,
+        "hypothesis": 48,
+        "strategy": "ts_momentum",
+        "interval": "1d",
+        "gross_sharpe": 1.177,
+        "net_sharpe": -0.324,
+        "band0.05_sharpe": 0.09,
+        "band0.05_late_sharpe": 0.163
+      },
+      {
+        "experiment": 744,
+        "hypothesis": 39,
+        "strategy": "ma_cross",
+        "interval": "1d",
+        "gross_sharpe": 0.082,
+        "net_sharpe": -1.34,
+        "band0.05_sharpe": 0.075,
+        "band0.05_late_sharpe": -0.099
+      }
+    ]
+  },
+  "D": {
+    "verdict": "inconclusive",
+    "reason": "positive walk-forward (Sharpe 0.39) but deflated Sharpe 0.87 is below 0.95 after 1 ideas on the same assets (not distinguishable from luck)",
+    "test_sharpe": 0.3912343212364549,
+    "deflated_sharpe": 0.865964889850594,
+    "best_params": {
+      "size": -0.25,
+      "contango_threshold": 0.05
+    },
+    "benchmark_test_sharpe": -0.5079476948858083,
+    "beta_to_buy_and_hold": -0.31170364900106834,
+    "sharpe_after_removing_market_exposure": 0.1300511045663015,
+    "luck_bar_sharpe": 0.0,
+    "always_short_unfiltered": {
+      "sharpe": 0.3413278664215492,
+      "cagr": 0.05047273503921068,
+      "max_drawdown": -0.4904303175462241,
+      "annual_turnover": 9.667712995377602,
+      "worst_day": -0.2818989696676406,
+      "cost_per_year": 0.022539263955260853,
+      "worst_day_date": "2018-02-05"
+    },
+    "trials": [
+      {
+        "params": {},
+        "sharpe": -0.4764075065345165,
+        "cagr": -0.11711851041634114,
+        "max_drawdown": -0.8303590737831142,
+        "annual_turnover": 8.632929035837615,
+        "cost_per_year": 0.006364940377879907,
+        "worst_day": -0.07041456829530468
+      },
+      {
+        "params": {
+          "size": -0.25,
+          "contango_threshold": 0.0
+        },
+        "sharpe": 0.3165047964764315,
+        "cagr": 0.03661861973832292,
+        "max_drawdown": -0.33766644011911007,
+        "annual_turnover": 13.274648597117775,
+        "cost_per_year": 0.03137509164147695,
+        "worst_day": -0.12007634967848935
+      },
+      {
+        "params": {
+          "size": -0.25,
+          "contango_threshold": 0.05
+        },
+        "sharpe": 0.3088808141794167,
+        "cagr": 0.029503854284689046,
+        "max_drawdown": -0.2424349811706954,
+        "annual_turnover": 12.155926984089831,
+        "cost_per_year": 0.02845039371017456,
+        "worst_day": -0.08204267924071995
+      }
+    ]
+  }
+}

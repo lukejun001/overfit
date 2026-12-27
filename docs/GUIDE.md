@@ -118,8 +118,8 @@ ideate  ->  test  ->  promote  ->  paper  ->  status          python -m mqlab ru
 | | `crsp pull\|build\|status` | The local cache of licensed CRSP data. |
 
 `backtest` strategies: `ts_momentum`, `ma_cross`, `mean_reversion`, `xs_momentum`, `pairs`, `vol_target_trend`,
-`funding_carry`, `basis_carry`, `buy_and_hold`, `equal_weight_rebalanced`. Instrument ids look like `yahoo:SPY`
-or `binance_spot:BTCUSDT`. Example: `python -m mqlab backtest ts_momentum yahoo:SPY --start 2015-01-01`.
+`funding_carry`, `basis_carry`, `risk_premia_blend`, `buy_and_hold`, `equal_weight_rebalanced`. Instrument ids look like
+`yahoo:SPY` or `binance_spot:BTCUSDT`. Example: `python -m mqlab backtest ts_momentum yahoo:SPY --start 2015-01-01`.
 
 The first `universes` run, and the first `run` or `ideate`, probes every market live. On a cold clone that takes
 about 10 to 12 minutes and about 125 MB, with one progress line per market. The answer is then remembered for 12 hours.
