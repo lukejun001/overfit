@@ -298,6 +298,36 @@ def test_fetch_empty_result(env):
     assert len(pd.read_parquet(dest)) == 0
 
 
+def test_remote_stock_backtest_is_bounded_and_fileless(env, monkeypatch, capsys):
+    from mqlab import cli
+    from tests.test_adapter_crsp import make_raw
+    raw = make_raw()
+    calls = []
+    monkeypatch.setattr(wrds.paths, "load_env", lambda: None)
+    def handler(sql, params):
+        calls.append(sql)
+        assert "LIMIT" in sql and "TKA" not in sql
+        if "SELECT ticker" in sql:
+            assert params[-1] == ["TKA", "TKB"]
+            return ["ticker", "permno"], [("TKB", 90003), ("TKA", 90001)]
+        assert params[0] == [90001, 90003]
+        table = raw["sp500_delists"] if "stkdelists" in sql else raw["sp500_daily"]
+        table = table.loc[table.permno.isin(params[0])].rename(columns={"dlycaldt": "date"})
+        return list(table), list(table.itertuples(index=False, name=None))
+    conn = FakeConn(handler)
+    monkeypatch.setattr(wrds, "connect", lambda: conn)
+    args = ["backtest", "buy_and_hold", "TKA", "TKB", "--wrds", "--start", "2000-11-01", "--end", "2002-01-01"]
+    assert cli.main(args) == 0
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert len(calls) == 3 and conn.closed and result["storage"] == "memory"
+    assert result["metrics"]["n_periods"] == 299 and result["n_trades"] > 0
+    assert "90001" not in output and "TKA" not in output
+    assert not list(wrds.paths.data_dir().rglob("*.parquet"))
+    assert cli.main(args + ["--interval", "1h"]) == 1
+    assert len(calls) == 3
+
+
 def test_query_and_max_rows_guard(env):
     df = wrds.query("select 1", conn=FakeConn(rows_handler(5)), max_rows=5)
     assert len(df) == 5 and list(df.columns) == ["permno", "ret"]

@@ -302,6 +302,8 @@ def sync(db_path: str | Path | None = None, state_path: str | Path | None = None
     settings = _settings(url, token)
     if settings is None:
         return {"skipped": "not configured"}
+    if os.environ.get("MQLAB_TURSO_READ_ONLY") == "1":
+        return {"skipped": "Turso is read-only on this checkout. Use mqlab sync --status to compare row counts."}
     base, tok = settings
     t0 = time.monotonic()
     db_path = Path(db_path) if db_path else data_dir() / "experiments.sqlite"
@@ -411,7 +413,7 @@ def status(db_path: str | Path | None = None, state_path: str | Path | None = No
            session: Any = None, retries: int = 1, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Configured?, local vs remote row counts and last sync time. Transfers no rows."""
     settings = _settings(url, token)
-    out: dict[str, Any] = {"configured": settings is not None}
+    out: dict[str, Any] = {"configured": settings is not None, "read_only": os.environ.get("MQLAB_TURSO_READ_ONLY") == "1"}
     db_path = Path(db_path) if db_path else data_dir() / "experiments.sqlite"
     conn = _open_ro(db_path)
     try:
@@ -465,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ledger sync status failed: {exc}")
             return 1
         print(f"configured: {st['configured']}   last sync: {st['last_sync'] or 'never'}")
+        if st.get("read_only"):
+            print("Read-only mode is active. This checkout skips mirror writes.")
         for n, c in st["local"].items():
             print(f"  {n:<12} local {c}  remote {(st.get('remote') or {}).get(n, '-')}")
         if "remote_error" in st:

@@ -7,6 +7,8 @@ Nothing here places a real order. The lab backtests and runs simulated ("paper")
 
 ## Install
 
+For the guided installer and an existing paper portfolio see [Move to a new computer](TRANSFER.md). The manual installation follows.
+
 You need Python 3.11 or newer and git. Check the version first: `python --version` (`python3 --version` on
 macOS and Linux). It was tested by hand on Windows and Linux, with Python 3.11 to 3.14. macOS was not tested by
 hand; the CI workflow runs the offline tests there.
@@ -17,8 +19,8 @@ ledger next to the source tree.
 **Windows (PowerShell).** Clone to a short path.
 
 ```powershell
-git clone https://github.com/lukejun001/multimarket-quant-lab C:\src\multimarket-quant-lab
-cd C:\src\multimarket-quant-lab
+git clone https://github.com/lukejun001/overfit C:\src\overfit
+cd C:\src\overfit
 python -m venv .venv
 .venv\Scripts\Activate.ps1          # refused? run: Set-ExecutionPolicy -Scope Process RemoteSigned
 python -m pip install -e ".[dev]"
@@ -27,8 +29,8 @@ python -m pip install -e ".[dev]"
 **macOS and Linux.**
 
 ```bash
-git clone https://github.com/lukejun001/multimarket-quant-lab
-cd multimarket-quant-lab
+git clone https://github.com/lukejun001/overfit
+cd overfit
 python3 -m venv .venv               # Ubuntu: sudo apt install python3-venv  first
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
@@ -65,6 +67,195 @@ else in the ledger the luck bar is as low as it gets, so that idea can come out 
 
 Ideas loaded from the published ledger can be browsed, counted and re-tested (`test ID --retest`). They cannot be
 promoted until they are re-judged on your machine, because the published file does not carry their holdout record.
+
+## On-demand research
+
+Run from an editable checkout with the virtual environment activated. Use `mqlab doctor` to check
+Docker and the ledger. On a fresh installation run `mqlab quickstart` once to load the published
+trials so that repeated tests count against new ideas. Keep your computer awake for the run.
+
+**From the current Codex or Claude Code chat**, open the repository and ask for a timed research
+session. AGENTS.md and CLAUDE.md describe the workflow. Chat mode opens a time and trial budget.
+The agent or user submits each file. A chat session uses the current conversation for design and
+conceptual novelty review. Overfit checks wording against the ledger and evaluates code in Docker.
+
+```bash
+mqlab session start --agent chat --hours 4 --max-ideas 12 --dashboard
+mqlab brief
+mqlab session submit examples/my_first_idea.py
+mqlab session note "Compare the result with market exposure before trying another mechanism."
+mqlab research-report
+mqlab session stop
+```
+
+**For an autonomous run**, choose one of the following commands. Each command keeps the terminal
+busy while the selected CLI proposes, writes, reviews and revises signals. It uses that CLI's login
+and allowance. A round can require multiple calls. To test a login, run `mqlab llm codex` or
+`mqlab llm claude`. Each sends a small test prompt. Use `--model` to select a specific CLI model.
+
+```bash
+mqlab session start --agent codex --hours 4 --max-ideas 12 --dashboard
+mqlab session start --agent claude --hours 8 --max-ideas 20 --universe yahoo/etfs_1h --objective "Study intraday ETF reversals"
+```
+
+The default scope includes Yahoo equity and ETF groups. Repeat `--universe` to restrict it. Each round
+rotates the first group and checks access, cost and data availability. Use `mqlab brief` to inspect
+the candidates, rules, known results and untried published effects. A prompt includes the objective,
+recent journal entries and prior research summaries. Only include information you want the selected
+provider to receive. The lab keeps the locked holdout out of its prompts.
+
+| Command in another terminal | Effect |
+| --- | --- |
+| `mqlab research-status` | Show activity, limits, verdict counts and the dashboard path. |
+| `mqlab session dashboard` | Open the local HTML progress page. |
+| `mqlab session note "…"` | Store an observation or direction for upcoming rounds. |
+| `mqlab session pause` | Finish the current round and pause. The wall clock continues. |
+| `mqlab session resume` | Continue a paused or interrupted session within its original budget. CLI mode runs in the foreground again. |
+| `mqlab session stop` | End the session and interrupt any active worker. |
+| `mqlab session history` | List session IDs. |
+| `mqlab research-report --id ID` | Show all round outcomes, notes and replication candidates. Omitting the ID selects the latest run. |
+
+Defaults are four wall-clock hours, 12 attempts including failures and 900 seconds per round
+(`--timeout`). The first limit reached wins. Set up to 24 hours per session. One low-priority worker
+runs at a time with single-thread numerical libraries. Before each round the driver waits for system
+CPU use below the `--max-cpu` threshold (80 percent), `--min-free-gb` of available RAM (2 GiB) and
+2 GiB of available disk. These are start conditions. Docker enforces its own one-CPU limit on each
+signal. On macOS the worker uses a shared temporary directory and can restart an existing default
+Colima context. Other Docker installations should be running before you start.
+
+The driver bounds slow network and model calls, moves to another eligible group after failed probes,
+and backs off after unsuccessful rounds. Three consecutive errors or skipped rounds pause an automatic
+run. Review the last message before resuming. Interrupted ideas with a ledger entry are reconciled on
+the next status check or resume. Partial trials are recorded as errors. Session limits operate
+independently of the scheduled research budget.
+
+Session state and reports live in `data/sessions/`. Judged ideas use the shared SQLite ledger and
+archived signal files. Run `mqlab app` to refresh the full experiment browser. Session runs stop at
+the research verdict. A promising result still needs independent replication. Publishing, scheduling
+and paper deployment are separate operations.
+
+## Intraday stock replay
+
+### Queue research from Codex or Claude
+
+In a chat session, have the reasoning model write a JSON array of independent rules into
+`data/sessions/ideas/batch.json`. Use one entry per hypothesis. The supervisor validates the
+whole array, stores it in the journal and processes a single job at a time.
+
+```bash
+mqlab session start --agent chat --universe alpaca/sp500_2015 --universe yahoo/country_etfs --hours 4 --max-ideas 30 --weekly-limit 50 --coder codex:gpt-5.6-luna
+mqlab session enqueue data/sessions/ideas/batch.json
+mqlab session drain --limit 1
+mqlab session queue
+mqlab session drain
+mqlab research-report
+```
+
+Use a coder available to the signed-in account. A proposal has `engine` set to `proposal`, a title,
+reason, universe and instruments (a list or `"all"`). The coder compares it to previous mechanisms,
+writes the signal and reviews or repairs it inside the usual validation loop. An intraday object uses
+the schema in `examples/opening_range.json` and runs without a language model. A Python submission
+continues to run inside Docker. With `--agent codex` or `--agent claude`, `--model` controls the
+researcher and `--coder` can select a separate provider and model for implementation and review.
+
+The optional Codex weekly ceiling checks the signed-in CLI account before each round, at model calls,
+and periodically during a run. These are sampled readings of shared usage. An unavailable meter or
+reached threshold pauses the session. After a pause use `session resume`, then `session drain` for
+a chat queue. A drain shares temporary intraday history across its rounds. Each round starts a fresh
+portfolio. Entries rejected for errors stay visible in the journal.
+
+### Building a native rule
+
+Start from the example. Each of the following fields takes a single value. Python assembles the chosen
+components and charges every tested rule as another trial on overlapping instruments.
+
+| Field | Values |
+| --- | --- |
+| `setup` | `opening_range_breakout`, `failed_breakout`, `vwap_reclaim`, `pullback`, `gap_fade`, `gap_recovery`, `gap_extension`, `gap_fill_rejection`, `liquidity_sweep`, `volume_impulse`, `exhaustion`, `vwap_stretch`, `opening_reversal`, `late_momentum`, `range_reversion`, `momentum` |
+| `condition` | `all`, `premarket`, `quiet_pre`, `gap`, `aligned_gap`, `opposed_gap`, `extreme_volume`, `compressed`, `expanded`, `liquid`, `small_gap` |
+| `regime` | `all`, `uptrend`, `downtrend`, `volatile`, `quiet`. Prior SPY close vs 20-session mean or 20-session annualized volatility vs 20%. |
+| `start_entry`, `last_entry` | New York clock times, inclusive start and exclusive end |
+| `exit_mode` | `bracket`, `time` (uses `hold_minutes`), `trailing` (ratchet on completed minute closes), `vwap` (next open after adverse cross). All keep a protective stop and mandatory close. |
+| `sizing` | `atr` (risk from current daily capital), `fixed_risk` (risk from initial capital), `equal` (equal allocation across slots). All retain the position cap. |
+
+VWAP accumulates the opening bar and subsequently completed minutes, using each bar's volume-weighted
+price when present. The stock condition applies to the morning shortlist. A regime filter can leave the
+portfolio in cash. The original breakout alone supports stop or limit entries. Other signals enter at
+the next minute open after a completed five-minute decision window.
+
+### Running a replay
+
+Run `mqlab intraday examples/opening_range.json` with historical Alpaca data access. A chat session
+scoped to `alpaca/sp500_2015` can use `mqlab session submit examples/opening_range.json`. The JSON
+selects native order logic and cannot execute user code. For another experiment, copy the JSON and
+change the hypothesis and rules. Identical settings and dates count once. The ledger and
+`data/intraday/<id>/report.html` contain the result. The companion CSVs cover the walk-forward period.
+
+- The fixed end-2015 list includes the 492 instruments with a shared Alpaca ticker date. Ten need a
+  different mapping. Each scan uses available listings, honors known ticker cutoffs and requires a
+  full prior history. It ranks by first-five-minute volume relative to the previous 20 opening
+  ranges, separately from the trailing mean of daily volume. It records 09:00–09:30 Eastern volume
+  and the opening gap. Raw prices keep the $5 filter historical. The scanner excludes extreme gaps
+  and resets rolling estimates after a possible split. This heuristic can also exclude genuine moves.
+- A green opening candle permits a long and a red candle permits a short. Flat candles drop out.
+  The default waits for a complete five-minute close beyond the range, then enters at the next
+  minute open. Set `entry` to `stop` to trigger one cent beyond the opening range, or `limit` for
+  a pullback to the boundary after confirmation. Limit fills require a trade through the level.
+  Each stock gets one attempt per day. The first experiment ends entries before 11:30 Eastern.
+- Sizing uses the preceding 14 daily true ranges, a stop distance rounded up to cents, whole shares,
+  0.1% planned risk, 10% maximum entry weight and a cap based on recent completed volume. Gross
+  entry notional is limited to the account. The target is twice the stop distance. The book marks
+  risk each minute and liquidates at the next available open after a 1% loss trigger. Gaps can exceed it.
+  Stops take priority when both exits are possible and the open cannot resolve the order. Regular
+  liquidation starts five minutes before the exchange close, including short days. A missing final exit
+  invalidates the run. Short locates and queue positions are unobserved.
+- The model doubles spread and slippage in the first half hour and applies 1.5 times in the last
+  half hour. These multipliers are assumptions. It charges fees, size-dependent impact and one day
+  of modeled short borrow. The benchmark is adjusted SPY. The judge receives daily portfolio returns,
+  including days in cash, with a separate starting balance for the walk-forward period. The original
+  15% holdout stays sealed. The weight-based paper trader cannot replay intraday brackets.
+
+## Verification and paper observation
+
+Use `mqlab verification audit --session ID` after research. It combines local trial metadata with a
+read-only Turso snapshot when configured. The index hashes the assets, rule, parameters and windows
+to reconcile trials even when the numeric IDs collide. It keeps variants and rejected attempts.
+Only evaluated variants enter the trial correction. The fingerprint is a proxy for economic identity.
+Run `mqlab verification review --session ID` to recompute the scores and selection diagnostics from
+the saved audits. `--refresh` on an audit reruns the execution checks. Audit output lives under
+`data/verification/`. Quote samples require Alpaca historical data. Generated signals need Docker
+and an intact archived implementation. The independent daily replay also needs NautilusTrader.
+
+New automatic promotions require a current adjusted score of at least 0.95, a successful
+nonoverlapping replication of the selected experiment, positive stress results, a reproduced baseline,
+execution confirmation, sufficient historical quotes and positive block-bootstrap lower bounds.
+The selection check uses eight contiguous blocks and all 70 symmetric train/test splits on shared
+walk-forward dates. It requires at least four comparable rules, 160 common dates and fewer than half
+the training winners falling to or below the median out of sample. Scope and composition of the
+comparison group matter. These cutoffs are research settings. Qualification expires when the trial
+inventory changes, and a configured remote inventory must be refreshed within 24 hours.
+
+The final sealed check requires at least 252 trading dates and 20 distinct trading decision dates,
+positive net performance and positive lower bounds after benchmark exposure. Older trials without
+that evidence are ineligible for automatic promotion. A manual paper observation never upgrades a
+research verdict. Use separate frozen experiments for new data. Do not refit on a failed holdout.
+
+For local observation of a completed cohort including failed ideas use these commands.
+
+```bash
+mqlab verification enroll --session ID
+mqlab verification step --watch 300
+mqlab verification status
+mqlab verification stop --session ID
+```
+
+The observer tracks separate simulated accounts from the next full US session. Daily rules decide on
+prior closes and fill at a modeled close. Intraday rules process the completed SIP tape with a 16-minute
+delay, replaying stops, targets and risk limits. After downtime it can process eligible completed bars
+from the enrollment date. The capture timestamp is recorded alongside the simulated date. It refuses
+to revise recorded fills. It does not establish actual queue position, short locates or brokerage fills.
+Use Control-C to halt polling and keep the enrollment. A stopped account can be re-enabled by enrolling
+it again. Credentials, research history and downloaded data remain local to the application or its providers.
 
 ## The pipeline
 
@@ -244,10 +435,31 @@ Free hosted models are often overloaded, so unattended research runs sometimes p
 
 ## Optional extras
 
+**Storage controls.** Set `MQLAB_SESSION_CACHE=temporary` in the local `.env` to reuse existing market
+history and put newly fetched cache files in a disposable folder per on-demand round. The supervisor
+removes it after the worker exits, including during normal cancellation. Later rounds can fetch
+the same data again. The SQLite ledger, signal code, journal and reports persist. Set
+`MQLAB_TURSO_READ_ONLY=1` to inspect the remote ledger with `mqlab sync --status` and skip all
+mirror writes from this checkout, including scheduled sync and full sync. Use this when another
+computer has a more complete ledger. Sync otherwise replaces remote rows and can delete them.
+
 **An off-machine copy of the ledger (Turso).** Put a free [Turso](https://turso.tech) database's address and a token
 for that one database in `.env` (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`). Then `python -m mqlab sync` copies the ledger
 there, sending only rows that changed. The scheduled research run does the same when it ends. The local file stays the
 original. `sync --status` compares row counts and sends nothing.
+
+**WRDS on demand.** For a daily backtest with a built-in price strategy, use the hosted CRSP
+database directly. This command makes a single WRDS connection and may prompt for Duo.
+
+```bash
+mqlab backtest ma_cross AAPL MSFT --start 2015-01-01 --end 2025-01-01 --wrds
+```
+
+WRDS filters the records on the server. The Mac processes the selected rows in memory, prints aggregate
+results and saves no price files. Symbols must be unique and listed on the first trading day of the
+window. The query follows the same securities through ticker changes. The end date is exclusive.
+The limits are 50 stocks and 250,000 combined calendar days. This is a single backtest. The full
+historical S&P 500 research groups still use the local build below.
 
 **WRDS and CRSP (university subscriptions).** CRSP is licensed data. It is written only under `data/`, which is
 git-ignored, and it must never be published, uploaded or shared. Nothing scheduled connects to WRDS, because each
@@ -307,7 +519,7 @@ Errors print one line naming the cause and the fix. Set `MQLAB_DEBUG=1` to see t
 | `python` not found on macOS or Linux; `python3 -m venv` fails on Ubuntu | The command is `python3`; Ubuntu lacks `python3-venv` | Use `python3`. On Ubuntu, `sudo apt install python3-venv`. |
 | PowerShell says running scripts is disabled when you activate `.venv` | The default execution policy blocks the activation script | `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again, or use cmd.exe (`.venv\Scripts\activate`). `python -c "import sys; print(sys.prefix)"` should print the `.venv` folder. |
 | `pip install` runs for minutes, or fails | Python 3.10 or older | Run `python --version`. Install 3.11 or newer and make a new `.venv`. |
-| `pip install` fails on Windows | Clone path over 260 characters | Clone to a short path such as `C:\src\multimarket-quant-lab`, or enable Windows long paths. |
+| `pip install` fails on Windows | Clone path over 260 characters | Clone to a short path such as `C:\src\overfit`, or enable Windows long paths. |
 | `doctor` says it is not running from a clone | A plain `pip install .` was used | Clone the repository and run `python -m pip install -e ".[dev]"` in it. |
 | `doctor` or `quickstart` cannot reach the network | No connection, proxy or firewall; or `MQLAB_OFFLINE=1` is set | Check the connection, `HTTPS_PROXY` and any firewall. Unset `MQLAB_OFFLINE`. `doctor --offline` skips the check. |
 | A source reports `blocked` and names a variable | Its key is not set | Copy `.env.example` to `.env` and fill in that variable. See [DATA.md](DATA.md#what-needs-a-key). |

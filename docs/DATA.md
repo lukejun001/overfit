@@ -12,7 +12,7 @@ it. A source whose key is missing reports `blocked` and names the variable it ne
 
 | Tier | Variables | What it unlocks |
 | --- | --- | --- |
-| **Nothing** | none | 32 of the 37 adapters. 40 of the 49 research universes: Yahoo (stocks, ETFs, FX, futures), Binance, OKX, US Treasury, CFTC, SEC, FINRA and more. FRED needs no key either. |
+| **Nothing** | none | 32 of the 37 adapters and 47 of the 56 research universes. Includes Yahoo stocks, ETFs, FX and futures, Binance, OKX, US Treasury, CFTC, SEC and FINRA. FRED needs no key either. |
 | **Free key** | `ALPACA_API_KEY` and `ALPACA_API_SECRET` | 7 research universes of US stocks and ETFs, including the 502-company S&P 500 universe, with bars from 2016, and live quotes for forward tests. Free paper account, email sign-up, no card, at the time of writing. |
 | **Free key** | `TIINGO_API_KEY` | 1 more universe: 30+ years of daily bars. Free account at the time of writing. |
 | **Free key** | `MASSIVE_API_KEY` | The Massive adapter (formerly Polygon.io): 2 years of minute bars. No research universe uses it. |
@@ -20,8 +20,8 @@ it. A source whose key is missing reports `blocked` and names the variable it ne
 | **Contact address** | `SEC_CONTACT_EMAIL` | Downloads from sec.gov (insider transactions, filings). It is your own address and is sent only to SEC hosts. |
 | **Institutional** | WRDS account (`WRDS_USERNAME`; the password is stored by `wrds login`) | 1 research universe from licensed CRSP data. The `crsp` adapter. Not available to the public. |
 
-The 37 adapters are 32 keyless, 4 with a free key (Alpaca, Tiingo, Massive, EIA) and 1 institutional (`crsp`). The 49
-research universes are 40 with no key, 7 that need Alpaca, 1 that needs Tiingo and 1 that needs WRDS and CRSP.
+The 37 adapters are 32 keyless, 4 with a free key (Alpaca, Tiingo, Massive, EIA) and 1 institutional (`crsp`). The 56
+research universes are 47 with no key, 7 that need Alpaca, 1 that needs Tiingo and 1 that needs WRDS and CRSP.
 
 Which universes are open for research on your machine also depends on `lab.toml`: `[access]` closes venues that do not
 accept US residents (Hyperliquid, Binance futures, Deribit, OKX swaps), `max_cost_to_move` closes markets where costs
@@ -31,11 +31,53 @@ market and the reason when it is closed.
 Model keys (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY` and so on) are not data keys. See the
 [guide](GUIDE.md#models-optional). Some variables at the end of `.env.example` are reserved: no code reads them yet.
 
+## Stock and ETF research without a key
+
+Use these names in an idea's `universe` field. Each member is a Yahoo instrument, e.g. `yahoo:SPY`.
+
+| Group | Members | Bars | Sample |
+| --- | ---: | --- | --- |
+| `yahoo/multi_asset_etfs` | 10 | Daily | Jan 2007 – Oct 2026 |
+| `yahoo/us_sector_etfs` | 9 | Daily | Jan 2000 – Oct 2026 |
+| `yahoo/us_mega_caps` | 10 | Daily | Jan 2005 – Oct 2026 |
+| `yahoo/large_stocks` | 40 | Daily | Jan 2019 – Oct 2026 |
+| `yahoo/us_style_etfs` | 6 | Daily | Jan 2002 – Oct 2026 |
+| `yahoo/us_industry_etfs` | 8 | Daily | Jan 2007 – Oct 2026 |
+| `yahoo/country_etfs` | 10 | Daily | Jan 2002 – Oct 2026 |
+| `yahoo/bond_etfs` | 9 | Daily | Jan 2008 – Oct 2026 |
+| `yahoo/large_stocks_1h` | 40 | Hourly | Last 22 full calendar months |
+| `yahoo/etfs_1h` | 6 | Hourly | Last 22 full calendar months |
+
+These are fixed groups of surviving symbols. The 40-stock list approximates large firms in late 2018 and omits
+some reorganizations and ticker changes. ETF returns are in US dollars, including currency effects for country
+funds. These selections can introduce survivorship bias. Overfit counts repeated trials on the same stocks across
+providers and timeframes.
+
+For a short intraday backtest use `python -m mqlab backtest ma_cross yahoo:SPY --interval 15m`.
+Yahoo's chart service accepted requests starting within 730 calendar days for `1h` and 60 days for `15m` or
+`5m` during verification. Shorter intervals are for direct backtests. Hourly group dates move monthly. The
+ledger saves the dates for each idea, so keep the local cache to replay a sample after it ages out of retention.
+Requests with the same dates reuse the cache. Use `lab.history("yahoo:SPY", interval="15m", refresh=True)`
+for a new snapshot.
+
+Intraday bars start at 09:30 New York time, stamped in UTC. The final hourly interval spans half an hour.
+The adapter waits for the full nominal interval to elapse and removes off-grid ticks. Missing quotes remain
+gaps, including some shortened sessions. Check session coverage before relying on an exit near the close.
+The hourly sample checked in December 2026 included partial sessions on January 30 and February 2, 2026.
+Yahoo supplies split-adjusted intraday prices. The lab accounts for cash dividends using the previous available
+regular-session close. Volume can be incomplete. US paper fills require a live two-sided quote from Alpaca.
+
+The research catalog includes a [Santa Claus rally test](https://doi.org/10.33423/jaf.v23i1.5943) and
+[volume-conditioned reversal](https://www.nber.org/papers/w4193) for SPY. The country group supports
+[winter seasonality](https://doi.org/10.1257/000282802762024683) and
+[country momentum](https://www.aqr.com/insights/research/journal-article/parallels-between-the-cross-sectional-predictability-of-stock-and-country-returns).
+Each is a hypothesis for the agent to implement and evaluate after costs.
+
 ## Sources by kind
 
 | Kind | Sources | Notes |
 | --- | --- | --- |
-| Prices | Yahoo Finance, Alpaca, Tiingo, Massive, Dukascopy (FX), crypto exchanges (Binance, OKX, Hyperliquid, Deribit, Coinbase), Cboe VIX futures | Alpaca also serves hourly and 15-minute bars. |
+| Prices | Yahoo Finance, Alpaca, Tiingo, Massive, Dukascopy (FX), crypto exchanges (Binance, OKX, Hyperliquid, Deribit, Coinbase), Cboe VIX futures | Yahoo serves recent US intraday bars. Alpaca offers longer intraday histories. |
 | Company filings | SEC EDGAR, for the 502 stocks | Earnings-release days (8-K item 2.02, by acceptance time) and eight fundamentals. Each is usable only from the day after it was filed. |
 | Insider transactions | SEC quarterly Form 4 data sets, for the 502 stocks | Officer and director open-market purchases and sales. Usable from the day after filing. Needs `SEC_CONTACT_EMAIL`. |
 | Short sales | FINRA, for stocks with a ticker history. No key. | The daily short-sale volume ratio from 2018-08 (trades reported to FINRA facilities only). Twice-monthly short interest and days to cover from 2017-12. Each is usable only after it was published. |

@@ -33,7 +33,7 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
                 capital: float = 1_000_000.0,
                 periods_per_year: float = 252.0, lag: int = 1, tolerance: float = 1e-4, meta: dict | None = None,
                 gross_target_limit: float | None = None, bars_per_day: float = 1.0, spreads: pd.DataFrame | None = None,
-                band: float = 0.0) -> BacktestResult:
+                band: float = 0.0, fill_fraction: float = 1.0) -> BacktestResult:
     """Simulate holding `weights` (fractions of equity per column; negative = short) on `prices` (closes).
 
     `volumes` are unit volumes per bar (same columns) and switch on the liquidity constraint and impact.
@@ -52,6 +52,8 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
     resized only when the gap is at least `band`. Opening, closing and reversing a position always trade, so the band
     changes how often a rule rebalances, never what it decides. 0 (the default) leaves every result as it was.
     """
+    if not 0 < fill_fraction <= 1:
+        raise ValueError("fill_fraction must be in (0, 1]")
     if lag < 0:
         raise ValueError("lag must be >= 0")
     if band < 0:
@@ -146,12 +148,18 @@ def run_weights(prices: pd.DataFrame, weights: pd.DataFrame, costs: CostModel | 
             def plan(goal: np.ndarray) -> tuple[np.ndarray, float, float, float]:
                 delta = np.where(trading, goal - drift, 0.0)
                 part, short = np.zeros(m), 0.0
+                requested_delta = delta
+                if fill_fraction < 1:
+                    # Scale new exposure but allow risk-reducing orders through.
+                    reduction = np.where(delta * drift < 0, np.sign(delta) * np.minimum(abs(delta), abs(drift)), 0.)
+                    delta = reduction + fill_fraction * (delta - reduction)
+                    short = float(np.abs(requested_delta - delta).sum())
                 if dollar_volume is not None:
                     room = cap_part * dollar_volume / equity
                     filled = np.clip(delta, -room, room)
                     with np.errstate(divide="ignore", invalid="ignore"):
                         part = np.where(dollar_volume > 0, np.abs(filled) * equity / dollar_volume, 0.0)
-                    short, delta = float(np.abs(delta - filled).sum()), filled
+                    short, delta = float(np.abs(requested_delta - filled).sum()), filled
                 fees = execution = 0.0
                 for i in np.flatnonzero(delta):
                     notional = abs(delta[i]) * equity

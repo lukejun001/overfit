@@ -521,6 +521,73 @@ def query(sql: str, params: tuple | dict | None = None, conn: Any = None, max_ro
             cur.close()
 
 
+def backtest(strategy: str, tickers: list[str], start: str, end: str, params: dict) -> dict:
+    """One explicit WRDS connection, bounded SELECTs, no local price files or per-stock output."""
+    from mqlab import strategies
+    from mqlab.adapters._us_equity import us_stock_cost_model
+    from mqlab.api import BacktestInputs
+    from mqlab.sources import crsp_cache
+
+    if not start or not end:
+        raise ValueError("Supply --start and --end as YYYY-MM-DD. The end date is exclusive.")
+    first, stop = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    names = [s.upper() for s in tickers]
+    if first >= stop or not names or any(not re.fullmatch(r"[A-Z0-9.\-]{1,12}", s) for s in names):
+        raise ValueError("Use bare US stock symbols and a start date before the end date.")
+    if len(set(names)) != len(names) or len(names) > 50 or (stop - first).days * len(names) > 250_000:
+        raise ValueError("Use up to 50 distinct tickers and at most 250,000 combined calendar days.")
+    params = strategies.validate_params(strategy, params)
+    rule = strategies.STRATEGIES[strategy]
+    if rule.needs or len(names) < rule.min_instruments or (rule.max_instruments and len(names) > rule.max_instruments):
+        raise ValueError("Check the instrument count and choose a strategy that uses stock prices alone.")
+
+    paths.load_env()
+    with _Conn() as conn:
+        # Resolve at the first trading date, then follow each security through ticker changes.
+        matches = query("""
+            SELECT ticker, permno FROM crsp.dsf_v2
+            WHERE dlycaldt = (SELECT min(dlycaldt) FROM crsp.dsf_v2 WHERE dlycaldt >= %s AND dlycaldt < %s)
+              AND ticker = ANY(%s) LIMIT 51
+        """, (first, stop, names), conn, max_rows=50)
+        if (len(matches) != len(names) or set(matches["ticker"]) != set(names)
+                or not matches["permno"].is_unique):
+            raise ValueError("Each ticker must identify one stock on the first trading day in the requested window.")
+        ids = [int(i) for i in matches.set_index("ticker").loc[names, "permno"]]
+        daily = query("""
+            SELECT permno, dlycaldt AS date, dlyprc, dlyopen, dlyhigh, dlylow, dlyvol, dlyret,
+                   dlybid, dlyask, dlydelflg, primaryexch
+            FROM crsp.dsf_v2 WHERE permno = ANY(%s) AND dlycaldt >= %s AND dlycaldt < %s
+            ORDER BY permno, dlycaldt LIMIT 250001
+        """, (ids, first, stop), conn, max_rows=250_000)
+        delists = query("""
+            SELECT permno, delret, delactiontype, delstatustype, delreasontype FROM crsp.stkdelists
+            WHERE permno = ANY(%s) AND delistingdt >= %s AND delistingdt < %s ORDER BY delistingdt LIMIT 1001
+        """, (ids, first, stop), conn, max_rows=1000)
+    daily["date"] = pd.to_datetime(daily["date"])
+    if not (daily["dlyret"].notna() | daily["dlydelflg"].eq("Y")).any():
+        raise ValueError("No usable CRSP returns in this window.")
+    bars, _ = crsp_cache._construct(daily, crsp_cache._delist_info(delists))
+
+    def panel(field):
+        values = bars.pivot(index="date", columns="permno", values=field).reindex(columns=ids)
+        values.index = values.index.tz_localize("UTC")
+        values.columns = names
+        return values
+
+    prices = panel("close")
+    if len(prices) < 2 or prices.isna().all().any():
+        raise ValueError("Insufficient price history for the selected stocks and dates.")
+    # Use the same dated spreads and slippage as the historical CRSP adapter.
+    cost = us_stock_cost_model(False).with_(slippage_bps=0.5)
+    data = BacktestInputs(prices, panel("volume"), None, dict.fromkeys(names, cost), dict.fromkeys(names, 1.0),
+                          252.0, "1d", spreads=panel("half_spread_bps"))
+    weights = strategies.run(strategy, prices, {"periods_per_year": 252.0, "interval": "1d"}, **params)
+    result = data.run(weights, strategy, params)
+    return {"source": "WRDS / CRSP", "storage": "memory", "strategy": strategy, "params": params,
+            "stocks": len(names), "start": str(prices.index[0].date()), "last_bar": str(prices.index[-1].date()),
+            "n_trades": result.n_trades, "metrics": result.metrics, "costs": result.costs}
+
+
 # ---------------------------------------------------------------- CLI
 
 def status() -> dict:

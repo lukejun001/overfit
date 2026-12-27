@@ -232,7 +232,7 @@ function render() {
         i.published_effect ? h("span", { class: "tag", text: "from a published paper" }) : null,
         i.closed_venues.length ? h("span", { class: "tag", text: "venue closed to you" }) : null),
       h("td", { text: i.market_type.replace(/_/g, " ") }),
-      h("td", {}, pill(i.verdict)),
+      h("td", {}, pill(i.verification?.stage || i.verdict)),
       h("td", { class: "num " + tone(i.oos_sharpe), text: num(i.oos_sharpe) }),
       h("td", { class: "num", text: pct(i.deflated_sharpe, 0) }),
       h("td", {}, f ? [h("span", { class: "pill plain", text: f.status === "active" ? "running" : f.status }), " ", h("span", { class: tone(f.return), text: signed(f.return) })] : "—"));
@@ -245,7 +245,13 @@ function detail(i) {
   const kids = [];
   kids.push(h("header", {}, h("div", {}, h("div", { class: "under", text: "Idea " + i.id + " · proposed " + day(i.created) + " · " + i.source_label }),
     h("h3", { id: "dtitle", text: i.title }), pill(i.verdict)), h("button", { type: "button", class: "close", id: "close", text: "Close", onclick: closeDetail })));
-  kids.push(h("div", { class: "verdictline " + i.verdict }, h("div", { class: "prose", text: i.reason }), i.judged_at ? h("div", { class: "under", text: "Judged " + day(i.judged_at) }) : null));
+  kids.push(h("div", { class: "verdictline " + i.verdict }, h("div", { class: "prose", text: i.reason }), i.judged_at ? h("div", { class: "under", text: "Initial screen · " + day(i.judged_at) }) : null));
+  if (i.verification) {
+    const v=i.verification;
+    const score=v.score==null?"unavailable":v.score.toFixed(3);
+    kids.push(h("p",{text:"Review across "+v.trials+" related trial variants · current deflated score "+score+
+      (v.stage?" · "+v.stage:"")+(v.failed?.length?" · outstanding checks include "+v.failed.join(", "):"")}));
+  }
   if (i.closed_venues.length) kids.push(h("div", { class: "note", text: "Trades on " + i.closed_venues.join(", ") + ", which lab.toml lists as closed to the account holder. It is research only." }));
 
   kids.push(h("h2", { text: "The idea" }), h("p", { class: "prose", text: i.rationale || "No description was stored." }));

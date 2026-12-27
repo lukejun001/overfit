@@ -4,6 +4,7 @@ a string, so it can be changed per command (`--llm`), per machine (`MQLAB_LLM` i
     opencode:<provider>/<model>   the OpenCode CLI, with any model OpenCode can reach (`opencode models` lists them),
                                   e.g. opencode:opencode-go/deepseek-v4-pro, opencode:nvidia/..., opencode:opencode/gpt-5
     claude[:<model>]              the Claude Code CLI under its local login (`claude -p`, tools disabled)
+    codex[:<model>]               Codex CLI, ephemeral read-only session with the shell disabled
     <host>:<model>                any OpenAI-compatible HTTP endpoint. Known hosts: nvidia, aihubmix, openrouter, openai,
                                   ollama. Any other name works once MQLAB_LLM_<NAME>_BASE_URL (and, if the endpoint
                                   wants one, MQLAB_LLM_<NAME>_API_KEY) is set.
@@ -88,7 +89,7 @@ def parse(spec: str | None) -> tuple[str, str]:
 #: CLI sources are started without them: they need PATH, their own logins and the model keys, never the lab's data keys.
 CHILD_ENV_DROPPED_PREFIXES = ("ALPACA_", "MASSIVE_", "TIINGO_", "EIA_", "FRED_", "TURSO_", "WRDS_", "PJM_", "ENTSOE_", "USDA_", "COINGECKO_",
                               "ALCHEMY_", "THE_ODDS_", "QUANTCONNECT_", "OANDA_", "DATABENTO_", "THEGRAPH_", "ETHERSCAN_")
-CHILD_ENV_DROPPED = ("SEC_CONTACT_EMAIL",)
+CHILD_ENV_DROPPED = ("SEC_CONTACT_EMAIL", "PGPASSFILE", "PGPASSWORD")
 
 
 def child_env(environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -112,15 +113,20 @@ def _run(command: list[str], prompt: str, timeout: float, cwd: str | None = None
         raise LLMError(f"could not start {command[0]}: {exc}") from exc
     try:
         out, err = proc.communicate(prompt.encode("utf-8"), timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
         else:
-            os.killpg(proc.pid, 9)
+            try:
+                os.killpg(proc.pid, 9)
+            except ProcessLookupError:
+                pass
         try:
             _, err = proc.communicate(timeout=15)
         except subprocess.TimeoutExpired:
             err = b""
+        if isinstance(exc, KeyboardInterrupt):
+            raise
         raise LLMError(f"{os.path.basename(command[0])} gave no answer within {timeout:g}s" + _logged_error(err)) from exc
     return subprocess.CompletedProcess(command, proc.returncode, out, err)
 
@@ -163,6 +169,23 @@ def _opencode(model: str, prompt: str, system: str, timeout: float) -> str:
     return answer
 
 
+def _codex(model: str, prompt: str, system: str, timeout: float) -> str:
+    exe = shutil.which("codex")
+    if not exe:
+        raise LLMError("the codex CLI is not on PATH")
+    with tempfile.TemporaryDirectory(prefix="mqlab-codex-") as folder:
+        answer = os.path.join(folder, "answer.txt")
+        command = [exe, "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+                   "--sandbox", "read-only", "-c", "features.shell_tool=false", "--output-last-message", answer]
+        if model:
+            command += ["--model", model]
+        proc = _run([*command, "-"], system + "\n\n" + prompt, timeout, folder)
+        if proc.returncode or not os.path.isfile(answer):
+            raise LLMError(f"codex exec failed (exit {proc.returncode}). Check codex login status and the selected model.")
+        with open(answer, encoding="utf-8") as result:
+            return result.read().strip()
+
+
 def _claude(model: str, prompt: str, system: str, timeout: float) -> str:
     exe = shutil.which("claude")
     if not exe:
@@ -172,7 +195,8 @@ def _claude(model: str, prompt: str, system: str, timeout: float) -> str:
         command += ["--system-prompt", system]
     if model:
         command += ["--model", model]
-    proc = _run(command, prompt, timeout, _scratch_dir())
+    with tempfile.TemporaryDirectory(prefix="mqlab-claude-") as folder:
+        proc = _run(command, prompt, timeout, folder)
     try:
         envelope = json.loads(proc.stdout.decode("utf-8", "replace"))
     except ValueError as exc:
@@ -207,7 +231,7 @@ def _openai_compatible(host: str, temperature: float = 0.7) -> Callable[[str, st
 
 
 #: provider name -> function(model, prompt, system, timeout) -> text. Unknown names are treated as OpenAI-compatible hosts.
-PROVIDERS: dict[str, Callable[[str, str, str, float], str]] = {"opencode": _opencode, "claude": _claude}
+PROVIDERS: dict[str, Callable[[str, str, str, float], str]] = {"opencode": _opencode, "claude": _claude, "codex": _codex}
 
 
 def complete(prompt: str, system: str = "", spec: str | None = None, timeout: float = 600.0, temperature: float | None = None) -> str:
@@ -216,6 +240,11 @@ def complete(prompt: str, system: str = "", spec: str | None = None, timeout: fl
     provider, model = parse(spec)
     call = PROVIDERS.get(provider, _openai_compatible(provider, 0.7 if temperature is None else temperature))
     for wait in (*RETRY_AFTER_S, None):
+        if os.getenv("MQLAB_WEEKLY_STOP"):
+            from mqlab.usage import check
+            _, reason = check(int(os.environ["MQLAB_WEEKLY_STOP"]))
+            if reason:
+                raise RuntimeError(reason)
         try:
             answer = call(model, prompt, system, timeout)
             break

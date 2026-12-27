@@ -1,4 +1,4 @@
-"""Yahoo Finance chart data — stocks, ETFs, indices, spot FX and continuous futures. Daily bars, no key.
+"""Yahoo Finance chart data — daily bars and recent US stock/ETF intraday bars, no key.
 
 Source: the public chart endpoint (`query1.finance.yahoo.com/v8/finance/chart`), the same one the `yfinance`
 library calls. Verified reachable on 2026-11-20. It is an unofficial endpoint with no service guarantee and
@@ -8,7 +8,9 @@ Price conventions (important, and tested):
   * Yahoo's `close` is adjusted for SPLITS only; its `adjclose` is adjusted for splits AND dividends.
   * This adapter returns TOTAL-RETURN prices for research: open/high/low/close are all scaled by adjclose/close,
     so returns include dividends. The split-adjusted, dividend-unadjusted close is kept in `close_raw`.
-  * `volume` is in shares or contracts (split-adjusted). Spot FX has no volume (0.0).
+  * Intraday bars carry split-adjusted OHLC. Apply the cash distributions in the chart response using
+    the previous session's last regular trade. Intraday volume is as reported and may miss trades.
+  * Daily `volume` is in shares or contracts (split-adjusted). Spot FX has no volume (0.0).
   * A daily bar is stamped at 00:00 UTC of its LOCAL trading date (Yahoo stamps the session open, which is
     13:30 or 14:30 UTC for New York depending on daylight saving).
 
@@ -22,7 +24,7 @@ from urllib.parse import quote
 import numpy as np
 import pandas as pd
 
-from mqlab.adapters._us_equity import us_stock_cost_model
+from mqlab.adapters._us_equity import LARGE_STOCKS_2018, NEW_YORK, regular_hours, us_stock_cost_model
 from mqlab.adapters.base import MarketAdapter, register
 from mqlab.costs import CostModel
 from mqlab.http import Http
@@ -36,17 +38,34 @@ FUTURES_MULTIPLIER = {"ES": 50.0, "NQ": 20.0, "YM": 5.0, "RTY": 50.0, "CL": 1000
                       "ZN": 1000.0, "ZB": 1000.0, "ZF": 1000.0, "ZT": 2000.0, "ZC": 50.0, "ZS": 50.0, "ZW": 50.0}
 _FINANCIAL_FUTURES = {"ES", "NQ", "YM", "RTY", "ZN", "ZB", "ZF", "ZT"}
 _HINDSIGHT = "chosen with hindsight (today's large, surviving names): survivorship bias flatters long-only results"
+_LARGE_STOCKS = "40 US large companies selected to represent late 2018. Some renamed and reorganized firms are omitted, creating survivorship bias."
+_ETF_SAMPLE = "Fixed sample of surviving US-listed funds selected with hindsight. Fund closures are absent."
+_INTRADAY = {"1h": (60, 730), "15m": (15, 60), "5m": (5, 60)}   # (bar minutes, provider retention in days)
+_HOURS_NOTE = ("Recent history only. Bars start at 09:30 New York, then hourly, with a final half hour. "
+               "Expect gaps including some early closes. Volume may be incomplete. Paper fills require a live quote via Alpaca.")
+
+
+def _hourly_universes(today: pd.Timestamp) -> dict[str, dict[str, Any]]:
+    """Freeze dates per calendar month for reproducibility and leave room below the rolling 730-day limit."""
+    end = today.replace(day=1)
+    window = {"start": (end - pd.DateOffset(months=22)).date().isoformat(), "end": end.date().isoformat(), "interval": "1h"}
+    return {
+        "large_stocks_1h": {**window, "symbols": list(LARGE_STOCKS_2018), "market_type": "equity",
+                            "note": f"{_LARGE_STOCKS} {_HOURS_NOTE}"},
+        "etfs_1h": {**window, "symbols": ["SPY", "QQQ", "IWM", "DIA", "TLT", "GLD"], "market_type": "etf",
+                    "note": f"{_ETF_SAMPLE} {_HOURS_NOTE}"},
+    }
 
 
 @register
 class Yahoo(MarketAdapter):
     id = "yahoo"
-    name = "Yahoo Finance daily bars (stocks, ETFs, indices, FX, continuous futures)"
+    name = "Yahoo Finance daily bars and recent US stock/ETF intraday bars"
     market_types = (MarketType.EQUITY, MarketType.ETF, MarketType.INDEX, MarketType.FX, MarketType.FUTURE)
     source_url = BASE
     access = "keyless"
     kinds = (DataKind.BARS,)
-    intervals = ("1d",)
+    intervals = ("1d", *_INTRADAY)
     trading_days = 252.0
     session_hours = 6.5
     fidelity = "bars"
@@ -70,6 +89,16 @@ class Yahoo(MarketAdapter):
                            "start": "2000-01-01", "end": "2026-11-01", "market_type": "etf"},
         "us_mega_caps": {"symbols": ["AAPL", "MSFT", "AMZN", "JPM", "XOM", "JNJ", "PG", "KO", "WMT", "UNH"], "interval": "1d",
                          "start": "2005-01-01", "end": "2026-11-01", "market_type": "equity", "note": _HINDSIGHT},
+        "large_stocks": {"symbols": list(LARGE_STOCKS_2018), "interval": "1d", "start": "2019-01-01", "end": "2026-11-01",
+                         "market_type": "equity", "note": _LARGE_STOCKS},
+        "us_style_etfs": {"symbols": ["IWF", "IWD", "IWP", "IWS", "IWO", "IWN"], "interval": "1d",
+                          "start": "2002-01-01", "end": "2026-11-01", "market_type": "etf", "note": _ETF_SAMPLE},
+        "us_industry_etfs": {"symbols": ["KRE", "XBI", "XRT", "XOP", "XHB", "ITA", "IYT", "SOXX"], "interval": "1d",
+                             "start": "2007-01-01", "end": "2026-11-01", "market_type": "etf", "note": _ETF_SAMPLE},
+        "country_etfs": {"symbols": ["EWJ", "EWU", "EWG", "EWC", "EWA", "EWH", "EWT", "EWY", "EWZ", "EWW"], "interval": "1d",
+                         "start": "2002-01-01", "end": "2026-11-01", "market_type": "etf", "note": _ETF_SAMPLE},
+        "bond_etfs": {"symbols": ["SHY", "IEF", "TLT", "TIP", "AGG", "LQD", "HYG", "MUB", "EMB"], "interval": "1d",
+                      "start": "2008-01-01", "end": "2026-11-01", "market_type": "etf", "note": _ETF_SAMPLE},
         "fx_majors": {"symbols": ["EURUSD=X", "GBPUSD=X", "AUDUSD=X", "NZDUSD=X", "JPY=X", "CAD=X", "CHF=X"], "interval": "1d",
                       "start": "2005-01-01", "end": "2026-11-01", "market_type": "fx"},
         "futures_majors": {"symbols": ["ES=F", "NQ=F", "ZN=F", "GC=F", "CL=F", "SI=F", "HG=F", "ZC=F"], "interval": "1d",
@@ -79,10 +108,12 @@ class Yahoo(MarketAdapter):
     def __init__(self) -> None:
         self.http = Http(min_interval_s=0.4)
         self._meta: dict[str, dict[str, Any]] = {}
+        self.research_universes = {**self.research_universes, **_hourly_universes(pd.Timestamp.now(tz="UTC"))}
 
-    def _chart(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, Any]:
+    def _chart(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp, interval: str = "1d") -> dict[str, Any]:
         data = self.http.get_json(f"{BASE}/{quote(symbol, safe='')}", params={
-            "period1": int(start.timestamp()), "period2": int(end.timestamp()), "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"})
+            "period1": int(start.timestamp()), "period2": int(end.timestamp()), "interval": interval,
+            "events": "div,splits", "includeAdjustedClose": "true", "includePrePost": "false"})
         result = (data.get("chart") or {}).get("result")
         if not result:
             raise ValueError(f"yahoo returned no data for {symbol!r}: {(data.get('chart') or {}).get('error')}")
@@ -125,15 +156,24 @@ class Yahoo(MarketAdapter):
         """The symbols of the named research universe (all universes by default). Yahoo has no listing endpoint here;
         any valid Yahoo symbol can still be requested directly."""
         names = [universe] if universe else list(self.research_universes)
-        return [self.instrument(s) for n in names for s in self.research_universes[n]["symbols"]]
+        symbols = dict.fromkeys(s for n in names for s in self.research_universes[n]["symbols"])
+        return [self.instrument(s) for s in symbols]
 
     # ---- data ---------------------------------------------------------------------------------------------
     def fetch(self, symbol: str, kind: DataKind, start: pd.Timestamp | None, end: pd.Timestamp | None, interval: str) -> pd.DataFrame:
-        if interval != "1d":
-            raise ValueError("yahoo adapter serves daily bars only")
+        if interval not in self.intervals:
+            raise ValueError(f"yahoo serves bars at {self.intervals}")
         now = pd.Timestamp.now(tz="UTC")
-        start = start if start is not None else pd.Timestamp("1990-01-01", tz="UTC")
         end = min(end, now) if end is not None else now
+        if interval in _INTRADAY:
+            minutes, days = _INTRADAY[interval]
+            start = start if start is not None else now.normalize() - pd.Timedelta(days=days - 1)
+            if start < now - pd.Timedelta(days=days):
+                raise ValueError(f"yahoo {interval} bars must start within the last {days} calendar days")
+            if start >= end:
+                raise ValueError("yahoo intraday start must precede the end and the current time")
+            return self._intraday(self._chart(symbol, start, end, interval), minutes, start, end, now)
+        start = start if start is not None else pd.Timestamp("1990-01-01", tz="UTC")
         # Ask one day wider on each side: Yahoo stamps sessions in exchange-local time, and the bar's DATE decides membership.
         result = self._chart(symbol, start - pd.Timedelta(days=1), end + pd.Timedelta(days=1))
         stamps = result.get("timestamp") or []
@@ -161,6 +201,42 @@ class Yahoo(MarketAdapter):
         if result["meta"].get("instrumentType") == "FUTURE":
             out.attrs["allow_nonpositive"] = True        # real: front-month WTI settled at -$37.63 on 2020-04-20
         return out
+
+    @staticmethod
+    def _intraday(result: dict[str, Any], minutes: int, start: pd.Timestamp, end: pd.Timestamp, now: pd.Timestamp) -> pd.DataFrame:
+        """UTC bar starts in [start, end). Yahoo also appends a live tick, sometimes at the closing bell."""
+        meta = result["meta"]
+        if (meta.get("instrumentType") not in ("EQUITY", "ETF") or meta.get("currency") != "USD"
+                or meta.get("exchangeTimezoneName") != NEW_YORK):
+            raise ValueError("yahoo intraday research requires a US stock or ETF")
+        index = pd.to_datetime(result.get("timestamp") or [], unit="s", utc=True).rename("ts")
+        cols = ["open", "high", "low", "close"]
+        frame = pd.DataFrame(result["indicators"]["quote"][0], columns=[*cols, "volume"], index=index, dtype=float)
+        local = index.tz_convert(NEW_YORK)
+        offset = local.hour * 60 + local.minute - (9 * 60 + 30)
+        aligned = (offset >= 0) & (offset % minutes == 0) & (local.second == 0)
+        complete = index + pd.Timedelta(minutes=minutes) <= now
+        keep = regular_hours(index, minutes) & aligned & complete & (index >= start) & (index < end)
+        frame = frame.loc[keep].dropna(subset=cols).sort_index(kind="stable")
+        frame = frame[~frame.index.duplicated(keep="first")]
+        frame["volume"] = frame["volume"].fillna(0.0)
+        frame["close_raw"] = frame["close"]
+        # Yahoo has already adjusted prices for splits, but supplies no intraday adjclose. Use the prior
+        # regular-session close, never the ex-day closing price, for each cash adjustment.
+        for event in (result.get("events") or {}).get("dividends", {}).values():
+            ex_date = pd.Timestamp(event["date"], unit="s", tz="UTC").normalize()
+            before = frame.index < ex_date
+            if before.any() and (~before).any():
+                prior = frame.loc[before, "close_raw"].iloc[-1]
+                if not 0 <= event["amount"] < prior:
+                    raise ValueError("invalid yahoo intraday cash distribution")
+                frame.loc[before, cols] *= 1.0 - event["amount"] / prior
+        return frame
+
+    def annualization(self, interval: str = "1d") -> float:
+        if interval == "1h":
+            return self.trading_days * 7  # six hourly bars and the final half hour
+        return super().annualization(interval)
 
     # ---- frictions ----------------------------------------------------------------------------------------
     def cost_model(self, instrument: Instrument) -> CostModel:

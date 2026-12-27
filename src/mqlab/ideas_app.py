@@ -150,6 +150,8 @@ def collect(lab) -> dict[str, Any]:
     for d in db.deployments(status=None):
         deployments.setdefault(d["hypothesis_id"], []).append(d)
     ideas = []
+    from mqlab import trial_history, verification
+    history_index = trial_history.History(db)
     for h in db.hypotheses():
         spec, hid = h.get("spec") or {}, h["id"]
         history, runs = verdicts.get(hid, []), experiments.get(hid, [])
@@ -158,6 +160,16 @@ def collect(lab) -> dict[str, Any]:
         details.pop("holdout", None)
         best_id = (latest or {}).get("best_experiment_id")
         best = next((e for e in runs if e["id"] == best_id), None)
+        qualification = None
+        if best and latest:
+            tried, score = verification.checked_score(best,latest,history_index)
+            qualification = {"trials":tried,"score":score}
+            if latest["verdict"] == "promising":
+                try:
+                    assessment = verification.assess(db,hid,history_index)
+                    qualification.update(stage=assessment["stage"],failed=assessment["failed"])
+                except (KeyError, ValueError, OSError):
+                    qualification.update(stage="unconfirmed",failed=["replay unavailable"])
         instruments = instrument_list(spec.get("instruments"))
         interval = spec.get("interval") or (runs[0]["interval"] if runs else "")
         replication = details.get("replication") or None
@@ -170,7 +182,7 @@ def collect(lab) -> dict[str, Any]:
             "family": h["family"], "market_type": h["market_type"], "universe": spec.get("universe"), "interval": interval,
             "intraday": BAR_SECONDS.get(interval, 86400) < 86400, "start": spec.get("start"), "end": spec.get("end"),
             "instruments": instruments, "closed_venues": settings.closed_to_owner(instruments),
-            "strategy": spec.get("strategy"), "grid": spec.get("grid"),
+            "strategy": spec.get("strategy"), "grid": spec.get("grid"), "verification":qualification,
             "published_effect": spec.get("published_effect"), "published_effect_source": spec.get("published_effect_source"),
             "verdict": latest["verdict"] if latest else "untested", "reason": latest["reason"] if latest else "not tested yet",
             "judged_at": latest["created_at"] if latest else None, "n_trials": (latest or {}).get("n_trials"),

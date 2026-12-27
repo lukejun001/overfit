@@ -81,6 +81,30 @@ EFFECTS: tuple[dict[str, Any], ...] = (
               "During the session only, buy low-beta and short high-beta stocks (beta from a rolling window of past returns), market-neutral, flat overnight.",
      "needs": {"market_types": ["equity"], "intervals": ["1h", "30m", "15m"]}, "tested_as": []},
     # ---- held for days to a month, on daily bars -----------------------------------------------------------------------
+    {"key": "santa_claus_rally",
+     "citation": "Patel (2023), 'The Santa Claus Rally in U.S. Stock Market Returns', https://doi.org/10.33423/jaf.v23i1.5943",
+     "claim": "Test the traditional year-end window in SPY. Patel found no reliable US effect in 2000–2021. "
+              "Capture the final five December returns and the first two January returns. With one-bar execution lag, "
+              "target long on December bars with trading_days_to_month_end from 6 down to 0 and flat otherwise. "
+              "Use the known calendar and avoid looking at the last row of a partially observed month.",
+     "needs": {"market_types": ["etf"], "intervals": ["1d"], "symbols": ["SPY"]}, "tested_as": []},
+    {"key": "winter_country_equities",
+     "citation": "Bouman and Jacobsen (2002), 'The Halloween Indicator', https://doi.org/10.1257/000282802762024683",
+     "claim": "Test November–April seasonality across US-listed country ETFs as proxies for local markets. Hold an equal-weight "
+              "basket from the last October close through the last April close and cash otherwise. Signal on the penultimate "
+              "session in each of those months to allow for execution lag. Dollar returns include currency moves.",
+     "needs": {"market_types": ["etf"], "intervals": ["1d"], "symbols": ["EWJ", "EWU", "EWG"], "min_instruments": 6}, "tested_as": []},
+    {"key": "country_momentum",
+     "citation": "Asness, Liew and Stevens (1997), 'Parallels Between the Cross-Sectional Predictability of Stock and Country Returns', Journal of Portfolio Management 23(3)",
+     "claim": "Test past-year country momentum using US-listed country ETFs. Each month rank by trailing 252-session total return. "
+              "Buy the top third and short the bottom third at equal gross exposure. These dollar returns also reflect currency changes.",
+     "needs": {"market_types": ["etf"], "intervals": ["1d"], "symbols": ["EWJ", "EWU", "EWG"], "min_instruments": 6}, "tested_as": []},
+    {"key": "index_volume_reversal",
+     "citation": "Campbell, Grossman and Wang (1992), 'Trading Volume and Serial Correlation in Stock Returns', https://doi.org/10.3386/w4193",
+     "claim": "High trading volume was associated with weaker daily index return autocorrelation. Test whether SPY rebounds "
+              "after a down day with unusually high volume versus its prior 60 sessions. Hold for one return after the next "
+              "close. The execution delay can miss a fast rebound, and SPY volume is a proxy for market volume.",
+     "needs": {"market_types": ["etf"], "intervals": ["1d"], "symbols": ["SPY"]}, "tested_as": []},
     {"key": "turn_of_month",
      "citation": "Lakonishok and Smidt (1988), 'Are seasonal anomalies real? A ninety-year perspective', Review of Financial Studies 1(4); "
                  "McConnell and Xu (2008), 'Equity returns at the turn of the month', Financial Analysts Journal 64(2)",
@@ -277,6 +301,10 @@ def universe_inputs(universe: dict[str, Any]) -> list[str]:
 
 def fits(effect: dict[str, Any], universe: dict[str, Any]) -> bool:
     need = effect["needs"]
+    if need.get("symbols"):
+        available = {i.partition(":")[2] for i in universe.get("instruments", [])}
+        if not set(need["symbols"]) <= available:
+            return False
     return (universe.get("market_type") in need["market_types"] and universe.get("interval") in need["intervals"]
             and len(universe.get("instruments", [])) >= need.get("min_instruments", 1)
             and set(need.get("inputs", ())) <= set(universe_inputs(universe)))

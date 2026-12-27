@@ -46,6 +46,9 @@ CONTRACT = """SIGNAL CONTRACT. One Python file that defines:
               prices.index and prices.columns, in the same order.
 The returned values are target fractions of equity: negative for shorts, zero for cash, NaN to hold the current
 position. Explicit targets are capped at 1x gross per row.
+Pandas aligns both axes by label. When comparing two baskets with different ticker columns pair them
+explicitly (rename to common pair labels or subtract corresponding Series). Otherwise a spread can
+silently become all NaN. Check each signal has reachable entries and exits.
 Inputs (all indexed by UTC bar time; missing values stay NaN; use only data observed by the current bar):
   prices    completed-bar closes, one column per instrument. A column can stop part-way through the history (the
             company was bought or delisted): it is NaN from then on, and a position still held is paid out in cash
@@ -391,6 +394,9 @@ def check_proposal(candidate: Any, universes: dict[str, dict[str, Any]], used_ti
                 raise ValueError(f"published_effect {effect!r} has already been tested here or fits no open universe; still untested: {sorted(offered)}")
             if key not in offered[effect]["universes"]:
                 raise ValueError(f"published_effect {effect!r} needs one of these universes: {offered[effect]['universes']}")
+        entry = next(e for e in literature.EFFECTS if e["key"] == effect)
+        if entry["needs"].get("symbols") and not literature.fits(entry, {**universes[key], "instruments": instruments}):
+            raise ValueError(f"published_effect {effect!r} requires instruments matching {entry['needs']}")
         out["published_effect"] = effect
     return out
 
@@ -499,7 +505,7 @@ def propose_spec(lab, universes: dict[str, dict[str, Any]], n: int = 8, llm_spec
     prompt = scrub(
         f"Propose {n} NEW hypotheses to test. Each must be an object with keys: title (string), rationale (2-3 sentences: the economic or "
         "structural reason the edge might exist, and what would falsify it), market_type (string), instruments (array of instrument ids "
-        "taken ONLY from the universes below; you may combine ids across universes that share the same interval), strategy (one of the "
+        "taken ONLY from the universes below), interval (the exact bar interval shared by those instruments in the chosen universes), strategy (one of the "
         "strategies below), grid (object mapping parameter name to an array of values, each value taken from that parameter's allowed "
         "list; keep the grid small: fewer trials means less overfitting).\n\n" + JUDGING + "\n\n" + RESEARCH_PRIORS + "\n\n"
         f"UNIVERSES:\n{json.dumps(listed, indent=1)}\n\nSTRATEGIES:\n{json.dumps(catalog, indent=1)}\n\n"
@@ -591,7 +597,9 @@ def offered_universes(db, universes: dict[str, dict[str, Any]], k: int) -> dict[
 
 
 def propose_code(lab, universes: dict[str, dict[str, Any]], n: int = 1, llm_spec: str | None = None,
-                 on_result: Callable[[dict[str, Any]], None] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+                 on_result: Callable[[dict[str, Any]], None] | None = None, *, direction: str = "",
+                 source: str = "llm-code", on_proposal: Callable[[str], None] | None = None,
+                 coder_spec: str | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """`n` rounds of: propose a hypothesis, write its signal, let the lab check what the code does and judge it (errors
     and mismatches go back to the model for up to two revisions), and feed the verdict to the next round. Returns
     (judged results, notes)."""
@@ -600,11 +608,13 @@ def propose_code(lab, universes: dict[str, dict[str, Any]], n: int = 1, llm_spec
     for round_no in range(1, n + 1):
         universes = offered_universes(lab.db, every, int(settings.get("research", "universes_per_round")))
         brief = lab_brief(universes, lab.db)
+        if direction:
+            brief += "\n\nRESEARCH OBJECTIVE AND JOURNAL\n" + scrub(direction)
         memory = research_memory(lab.db)
         used = used_titles(lab.db)
         effects = literature.untested(lab.db, universes)          # shrinks as the rounds cover them
         proposal, error = None, ""
-        ask_json = lambda system, prompt: llm.complete_json(prompt, system, llm_spec)  # noqa: E731
+        ask_json = lambda system, prompt: llm.complete_json(prompt, system, coder_spec or llm_spec)  # noqa: E731
         for _ in range(4):
             try:
                 proposal = check_novelty(lab.db, check_proposal(llm.complete_json(scrub(proposal_prompt(memory, session, effects) + error), brief, llm_spec),
@@ -613,14 +623,20 @@ def propose_code(lab, universes: dict[str, dict[str, Any]], n: int = 1, llm_spec
             except (ValueError, llm.LLMError) as exc:
                 error = f"\nYour last reply was not usable: {exc}"
                 notes.append(f"round {round_no}: rejected a proposal: {exc}"[:400])
+                if direction and isinstance(exc, llm.LLMError) and "no JSON" not in str(exc):
+                    return results, notes
         if proposal is None:
             notes.append(f"round {round_no}: no usable proposal after four tries")
             if "LLM" in error or "answer" in error:      # the source itself is failing: stop rather than burn the remaining rounds
                 break
             continue
-        hypothesis = to_hypothesis(proposal, universes, "llm-code")
+        hypothesis = to_hypothesis(proposal, universes, source)
+        if on_proposal:
+            on_proposal(hypothesis["title"])
         hypothesis["spec"]["proposed_by"] = llm_spec or llm.default_spec()
-        write, review, _ = make_coder(hypothesis, llm_spec)
+        if coder_spec:
+            hypothesis["spec"]["implemented_by"] = coder_spec
+        write, review, _ = make_coder(hypothesis, coder_spec or llm_spec)
         try:
             code, coding_error = write(), ""
         except ValueError as exc:

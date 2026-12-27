@@ -46,6 +46,8 @@ service-account*.json
 
 # fetched market data and caches (reproducible from the examples)
 data/
+overfit-state*.zip
+.overfit-setup/
 *.parquet
 *.feather
 *.h5

@@ -5,6 +5,14 @@ Start here.
   quickstart [--empty]          load the published ledger and reproduce one of its results in under a minute: no key, no
                                 model, no Docker (--empty: judge one new idea in an empty ledger instead)
 
+Research on demand.
+  brief                         research memory, available groups, untested effects and signal contract
+  session start                 --agent chat|codex|claude --hours 4 --max-ideas 12 --dashboard
+  session ACTION                submit FILE, pause, resume, stop, note TEXT, dashboard or history
+  research-status               current activity and remaining limits
+  research-report [--id ID]     verdicts, research notes and candidates for replication
+  verification ACTION          audit, review, enroll, step, status or stop local research-only paper books
+
 The pipeline (see mqlab/pipeline.py). `run` does all five stages; each stage also works alone.
   run                           ideate -> test -> promote -> paper -> status, once
   ideate                        propose hypotheses     --proposer template|spec|code|rdagent  --n N  --universe KEY  --llm SOURCE
@@ -25,13 +33,14 @@ The pipeline (see mqlab/pipeline.py). `run` does all five stages; each stage als
   schedule ACTION               install | status | remove: forward steps every few minutes and the daily research run, without a terminal
   llm [SOURCE]                  which model the spec/code proposers use, and one real round trip to prove it answers
   bench [SOURCE ...]            which model writes code that does what it was asked: five rules with a known answer, per model
-                                SOURCE: opencode:<provider>/<model> | claude | nvidia:<model> | <any OpenAI-compatible host>:<model>
+                                SOURCE: opencode:<provider>/<model> | codex | claude | nvidia:<model> | <any OpenAI-compatible host>:<model>
 
 Tools.
   adapters                      list adapters and whether they can run here
   verify [ID ...]               fetch real sample data for adapters, run their examples, update the registry
   coverage                      rebuild and print the coverage summary
   backtest STRATEGY ID [ID...]  run one backtest and print the summary
+  intraday CONFIG.json          replay the US opening scanner, minute orders and daily risk controls
   ledger [--force]              export the experiment ledger (experiments/ledger.jsonl); --force: even over a larger one
   report                        rebuild coverage and write docs/COVERAGE.md from it
   rdagent ACTION                setup | health | status: the RD-Agent install behind `--proposer rdagent`
@@ -110,6 +119,15 @@ def _parser() -> argparse.ArgumentParser:
                                      epilog=__doc__.split("\n", 2)[2], formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"mqlab {__import__('mqlab').__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    from mqlab import sessions
+    sessions.add_commands(sub)
+    sub.add_parser("snapshot", help="export a private, portable research snapshot").add_argument("destination")
+    p = sub.add_parser("verification", help="verify frozen strategies and observe paper fills locally")
+    p.add_argument("action", choices=("audit","review","enroll","step","status","stop"))
+    p.add_argument("--session", help="session ID, defaults to the latest")
+    p.add_argument("--ids", type=int, nargs="+", help="specific hypothesis IDs instead of a session")
+    p.add_argument("--refresh", action="store_true", help="repeat audit replays")
+    p.add_argument("--watch", type=int, help="repeat paper steps every N seconds, minimum 60")
     p = sub.add_parser("doctor", help="check this machine; key names only, never values; exit 0 when the keyless path works")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--offline", action="store_true", help="skip the network check")
@@ -184,10 +202,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--no-examples", action="store_true")
     p.add_argument("--no-coverage", action="store_true", help="write only this adapter's verification record; do not rebuild coverage.json")
     sub.add_parser("coverage", help="rebuild and print the coverage summary")
+    p = sub.add_parser("intraday", help="rank US stocks and replay opening-range orders using SIP minutes")
+    p.add_argument("config", help="JSON rules, e.g. examples/opening_range.json")
     p = sub.add_parser("backtest", help="run one built-in strategy on given instruments and print the summary")
     p.add_argument("strategy", help="a built-in strategy: ts_momentum, ma_cross, mean_reversion, xs_momentum, pairs, vol_target_trend, "
                                     "funding_carry, basis_carry, buy_and_hold, equal_weight_rebalanced")
     p.add_argument("instruments", nargs="+", help="instrument ids, e.g. yahoo:SPY binance_spot:BTCUSDT")
+    p.add_argument("--wrds", action="store_true", help="connect once to WRDS for daily CRSP stock data in memory. "
+                   "Use bare tickers, --start and --end. May prompt for Duo.")
     p.add_argument("--start")
     p.add_argument("--end")
     p.add_argument("--interval", default="1d")
@@ -210,6 +232,10 @@ def _parser() -> argparse.ArgumentParser:
 def _main(argv: list[str] | None = None) -> int:
     parser = _parser()
     given = list(sys.argv[1:] if argv is None else argv)
+    if given[:1] in (["wrds"], ["crsp"]):
+        # Both commands use libpq directly, before market adapters load the project environment.
+        from mqlab.paths import load_env
+        load_env()
     if given[:1] == ["sync"]:    # these read their own options (argparse would stop at `sync --status`)
         from mqlab import ledger_sync
         return ledger_sync.main(given[1:])
@@ -220,6 +246,18 @@ def _main(argv: list[str] | None = None) -> int:
         from mqlab.sources import crsp_cache
         return crsp_cache.main(given[1:])
     args = parser.parse_args(argv)
+    if args.command == "snapshot":
+        from mqlab.transfer import snapshot
+        print(f"Saved {snapshot(args.destination)} private research files.")
+        return 0
+    if args.command == "verification":
+        from mqlab import verification
+        return verification.command(args, _print)
+    if hasattr(args, "session_action"):
+        from mqlab import sessions
+        result = sessions.execute(args)
+        _print(result)
+        return 0 if result.get("ok", True) else 1
     if args.command == "doctor":
         from mqlab import doctor
         return doctor.main((["--json"] if args.json else []) + (["--offline"] if args.offline else []))
@@ -337,6 +375,16 @@ def _main(argv: list[str] | None = None) -> int:
         cov = lab.coverage()
         _print({"summary": cov["summary"], "market_types_operational": cov["market_types_operational"],
                 "entries": [{k: e[k] for k in ("id", "status", "reason")} for e in cov["entries"]]})
+    elif args.command == "intraday":
+        from mqlab import intraday, pipeline
+        from mqlab.paths import data_dir
+        configs = pipeline.read_ideas(args.config)
+        if len(configs) != 1 or not isinstance(configs[0], dict):
+            raise ValueError("Supply one intraday experiment")
+        with pipeline._one_at_a_time(data_dir() / "research/run.lock") as mine:
+            if not mine:
+                raise ValueError("Another research worker is busy")
+            _print(intraday.run(lab, configs[0], "intraday", lambda msg: print(msg, file=sys.stderr, flush=True)))
     elif args.command == "backtest":
         params = {}
         for item in args.param:
@@ -345,7 +393,13 @@ def _main(argv: list[str] | None = None) -> int:
                 params[key] = json.loads(value)
             except json.JSONDecodeError:
                 raise ValueError(f"--param {item!r}: the value must be JSON, e.g. lookback=60 or allow_short=true") from None
-        _print(lab.backtest(args.strategy, args.instruments, args.start, args.end, args.interval, params, args.engine).summary())
+        if args.wrds:
+            from mqlab.sources import wrds
+            if args.interval != "1d" or args.engine != "vector":
+                raise ValueError("--wrds supports the daily vector backtest only")
+            _print(wrds.backtest(args.strategy, args.instruments, args.start, args.end, params))
+        else:
+            _print(lab.backtest(args.strategy, args.instruments, args.start, args.end, args.interval, params, args.engine).summary())
     elif args.command == "ledger":
         print(lab.db.export_jsonl(allow_shrink=args.force))
     elif args.command == "report":

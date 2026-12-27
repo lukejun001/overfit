@@ -100,6 +100,7 @@ class FakeTurso:
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.setattr(ls, "load_env", lambda: None)
+    monkeypatch.delenv("MQLAB_TURSO_READ_ONLY", raising=False)
     monkeypatch.setenv(ls.ENV_URL, URL)
     monkeypatch.setenv(ls.ENV_TOKEN, TOKEN)
 
@@ -159,6 +160,18 @@ def _local_exec(path: Path, sql: str, args: tuple = ()) -> None:
 
 
 # ---- behaviour ------------------------------------------------------------------------------------------------
+def test_read_only_checkout_can_inspect_but_never_replace_remote_history(fake, paths, monkeypatch):
+    _seed(paths[0])
+    _run(fake, paths)
+    before = len(fake.posts)
+    monkeypatch.setenv("MQLAB_TURSO_READ_ONLY", "1")
+    _local_exec(paths[0], "DELETE FROM hypotheses")
+    assert "read-only" in _run(fake, paths, full=True, allow_mass_delete=True)["skipped"]
+    assert len(fake.posts) == before
+    status = ls.status(*paths, session=fake)
+    assert status["read_only"] and status["remote"]["hypotheses"] == 4
+
+
 def test_first_sync_equals_local_and_second_sends_no_rows(fake, paths):
     _seed(paths[0])
     res = _run(fake, paths)

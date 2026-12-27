@@ -29,7 +29,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from mqlab.adapters._index_members import BAD_BARS, CUT, ENDED, MEASURED_HALF_SPREAD_BPS_DATED, UNIVERSE_2015, UNMEASURED_HALF_SPREAD_BPS_DATED
-from mqlab.adapters._us_equity import KNOWN_ETFS, regular_hours, session_dates, session_is_final, us_stock_cost_model
+from mqlab.adapters._us_equity import KNOWN_ETFS, LARGE_STOCKS_2018, regular_hours, session_dates, session_is_final, us_stock_cost_model
 from mqlab.adapters.base import MarketAdapter, register
 from mqlab.costs import CostModel
 from mqlab.http import Http
@@ -54,13 +54,6 @@ MEASURED_HALF_SPREAD_BPS_2026 = {
     "C": 3.32, "MCD": 4.49, "ABT": 4.07, "NFLX": 1.41, "LLY": 8.33, "ADBE": 6.74, "MDT": 3.69, "PM": 9.07, "ABBV": 8.99, "AMGN": 7.94, "NKE": 1.79,
     "UNP": 11.58, "HON": 9.41, "AVGO": 3.95, "CRM": 7.06, "PYPL": 2.16,
 }
-#: Forty of the largest US-listed companies at the end of 2018, the year before the stock universe's sample starts. Chosen
-#: as of then so the list does not select later winners. It is the author's list from memory of that ranking, not an
-#: index's official membership, and it leaves out companies since renamed (Facebook), with unusual tickers (Berkshire)
-#: or later reshaped by large spin-offs (Johnson & Johnson, Pfizer, AT&T, Merck, IBM, 3M), which is a mild survivorship bias.
-LARGE_STOCKS_2018 = ("MSFT", "AAPL", "AMZN", "GOOGL", "JPM", "XOM", "V", "WMT", "BAC", "UNH", "PG", "VZ", "CVX", "INTC", "MA", "KO", "HD", "WFC",
-                     "CSCO", "BA", "DIS", "PEP", "CMCSA", "ORCL", "C", "MCD", "ABT", "NFLX", "LLY", "ADBE", "MDT", "PM", "ABBV", "AMGN", "NKE",
-                     "UNP", "HON", "AVGO", "CRM", "PYPL")
 _PLAN = "free plan: consolidated-tape bars from 2016, delayed 15 minutes; the live quote is IEX only, not the national best bid and offer"
 
 

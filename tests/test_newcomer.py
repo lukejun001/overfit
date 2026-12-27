@@ -204,7 +204,7 @@ def test_doctor_names_keys_never_values_and_groups_the_universes(monkeypatch, no
     research = [k for k in u["works_now"] + u["closed_by_lab_toml"] + list(u["cannot_run_here"])  # e.g. tcg_cards without 7z/bsdtar
                 if not k.startswith("crsp")]                                                    # a licensed CRSP cache may exist here
     assert all(why for why in u["cannot_run_here"].values())
-    assert len(research) == 41                                                      # 40 keyless + Tiingo
+    assert len(research) == 48                                                      # 47 keyless + Tiingo
     assert "crsp/sp500_pit" in u["needs_institutional_account"] or any(x.startswith("crsp") for x in u["works_now"])
     assert report["network"]["checked"] is False and report["keyless_path_ok"] is True
 

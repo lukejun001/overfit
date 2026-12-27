@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Overfit · Intraday research</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f4;color:#172b34;font:15px/1.5 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1190px;margin:auto;padding:26px 4% 52px}
+header,.row,.key,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{border-bottom:1px solid #d6ddda;padding-bottom:17px}
+header strong{font-size:24px;letter-spacing:-1px}
+h1{font-size:clamp(26px,3.1vw,38px);letter-spacing:-.04em;line-height:1.13;margin:31px 0 12px;text-wrap:balance}
+h2{font-size:18px;letter-spacing:-.025em;margin:0}
+p,.muted,small,th,label{color:#526670}
+p{margin:6px 0}small,th,.key{font-size:13px}
+#verdict{font-weight:650;border:1px solid currentColor;border-radius:6px;padding:4px 11px;text-transform:capitalize}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:22px 0 14px}
+.stats div,section{background:white;border:1px solid #dce1df;border-radius:12px;padding:18px}
+.stats strong{font-size:clamp(19px,1.76vw,24px);display:block;letter-spacing:-.03em}
+section{margin-top:14px;padding:22px;min-width:0}
+.down{color:#b23c31}.up{color:#007564}
+#chart{height:300px;width:100%;display:block;margin-top:12px}
+.key b:before{display:inline-block;content:"";width:16px;height:3px;background:currentColor;margin-right:6px;vertical-align:middle}
+.split{display:grid;grid-template-columns:1.2fr 1fr;gap:14px}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-size:14px}
+th,td{padding:10px 8px;border-bottom:1px solid #e7ebe9}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+tr:last-child td{border:0}
+tbody tr:hover{background:#f5f8f7}
+th{font-weight:500}
+input,select,button{background:#fff;color:inherit;border:1px solid #cbd5d1;border-radius:6px;padding:7px 10px;font:inherit}
+button,select,input[type=checkbox]{cursor:pointer}
+button:disabled{opacity:.42}
+input[type=search]{max-width:148px}
+summary{cursor:pointer;font-weight:600}
+pre{overflow:auto;background:#f6f8f7;padding:14px;font-size:13px}
+#legend{min-height:22px}
+@media(max-width:850px){.split{display:block}section{padding:15px}.stats div{padding:12px}}
+</style>
+<main>
+<header><div class="row"><strong>Overfit</strong><span class="muted">Intraday research</span></div><span id="verdict"></span></header>
+<h1 id="title"></h1>
+<div id="dates" class="muted"></div>
+<div class="stats" id="stats"></div>
+<section>
+<div class="row"><h2>Portfolio value</h2><div class="key">
+<b style="color:#144a84">After costs</b><b style="color:#088673">Before costs</b>
+<label><input type="checkbox" id="spy"> <b style="color:#996620">SPY</b></label></div></div>
+<canvas id="chart" aria-label="Portfolio growth by date, with and without execution costs"></canvas>
+<div id="legend" class="muted"></div>
+</section>
+<div class="split">
+<section><h2>Walk-forward results</h2><div id="folds" class="scroll"></div><p id="reason"></p></section>
+<section><h2>Trading costs</h2><div id="costs"></div><small>Before-cost results use the exact same fills and quantities. Costs include the modeled spread, slippage, market impact, fees and short borrowing.</small></section>
+</div>
+<section>
+<div class="row"><h2>Trade journal</h2><nav>
+<input id="ticker" type="search" aria-label="Filter symbol" placeholder="Symbol">
+<select id="side" aria-label="Side"><option value="">Both sides</option><option>long</option><option>short</option></select>
+<select id="exit" aria-label="Exit reason"><option value="">All exits</option></select></nav></div>
+<div class="scroll" id="tape"></div>
+<div class="row"><small id="count"></small><nav><button id="prev">Previous</button><button id="next">Next</button></nav></div>
+</section>
+<section><h2>Execution and coverage</h2><p id="coverage"></p>
+<p>Alpaca consolidated trades, New York time. Fixed end-2015 US stock cohort. Raw prices and share volumes. The scanner uses the 09:30–09:35 range, the 09:00–09:30 premarket window and prior sessions. Each signal is evaluated using completed bars. New orders compete for capital in relative-volume order.</p>
+<p>Protective stops take priority on ambiguous bars unless the open determines the order. Unfilled exit orders convert to a market exit five minutes before the regular or early close. A loss trigger stops entries and flattens on the next available print. Short availability is assumed. Minute bars cannot establish queue priority or the exact order of every trade.</p>
+<p>Transaction costs use fixed spread estimates by symbol. Spread and slippage assumptions double in the first half hour and increase by 50% in the last half hour. Missing minutes carry the last mark until the next print. Drawdown includes starting cash as the initial peak.</p>
+<details><summary>Experiment settings</summary><pre id="config"></pre></details></section>
+</main>
+<script>
+const {report:r, days, trades}=__EXPERIMENT__;
+const get=id=>document.getElementById(id);
+const money=v=>v.toLocaleString("en-US",{style:"currency",currency:"USD"});
+const pct=v=>(100*v).toFixed(2)+"%";
+const num=n=>n.toLocaleString("en-US");
+const tone=n=>n<0?"down":"up";
+function add(parent,tag,text,cls=""){
+  const element=document.createElement(tag);
+  element.textContent=text;
+  element.className=cls;
+  parent.append(element);
+  return element;
+}
+function table(id,columns,rows){
+  const host=get(id);
+  host.replaceChildren();
+  const t=add(host,"table","");
+  const header=t.createTHead().insertRow();
+  for(const name of columns) add(header,"th",name);
+  const body=t.createTBody();
+  for(const cells of rows){
+    const row=body.insertRow();
+    for(const c of cells) add(row,"td",c,String(c).startsWith("-$")?"down":"");
+  }
+}
+get("title").textContent=r.config.title;
+get("verdict").textContent=r.verdict;
+get("verdict").className=r.verdict==="negative"?"down":r.verdict==="promising"?"up":"muted";
+get("dates").textContent="Experiment #"+r.hypothesis_id+"  ·  Out of sample  ·  "+r.start+" to "+r.last+"  ·  "+r.sessions+" trading days";
+get("config").textContent=JSON.stringify(r.config,null,2);
+get("reason").textContent=r.reason;
+get("coverage").textContent=num(r.selected)+" stock selections · "+num(r.risk_halts)+" daily loss triggers · "+num(r.missing_symbols)+" missing stock sessions · "+num(r.missing_held_minutes)+" missing minutes while invested. The final 15% remains sealed.";
+for(const [title,value,cls] of [["Net P&L",money(r.net),tone(r.net)],["Net return",pct(r.metrics.total_return)],["Max drawdown",pct(r.drawdown_from_initial_balance)],["Sharpe",r.metrics.sharpe.toFixed(2)],["Round trips",num(r.trades)],["Win rate",r.trades?pct(r.winning/r.trades):"—"]]){
+  const card=add(get("stats"),"div","");
+  add(card,"small",title);
+  add(card,"strong",value,cls);
+}
+const foldRows=[];
+for(const fold of new Set(days.map(d=>d.fold))){
+  const sample=days.filter(d=>d.fold===fold);
+  foldRows.push([sample[0].day,sample.at(-1).day,num(sample.reduce((v,d)=>v+d.trades,0)),pct(sample.at(-1).ending/sample[0].capital-1)]);
+}
+table("folds",["From","Through","Trades","Return"],foldRows);
+table("costs",["Component","USD"],[["Gross P&L",money(r.gross)],["Execution",money(-r.costs.friction)],["Fees",money(-r.costs.fees)],["Borrow",money(-r.costs.borrow)],["Net P&L",money(r.net)]]);
+let gross=r.config.capital, benchmark=gross;
+const series=[[gross,gross,gross]];
+for(const d of days){
+  gross+=d.gross;
+  benchmark*=1+d.spy_return;
+  series.push([d.ending,gross,benchmark]);
+}
+const chart=get("chart"),ctx=chart.getContext("2d");
+function draw(mouse){
+  const w=chart.clientWidth,h=chart.clientHeight,ratio=window.devicePixelRatio||1;
+  chart.width=w*ratio;chart.height=h*ratio;ctx.scale(ratio,ratio);
+  const colors=["#144a84","#088673","#996620"].slice(0,get("spy").checked?3:2);
+  const values=series.flatMap(row=>row.slice(0,colors.length));
+  const low=Math.min(...values),high=Math.max(...values),pad=Math.max(1,(high-low)*.08);
+  const x=i=>66+(w-78)*i/days.length;
+  const y=v=>12+(h-46)*(high+pad-v)/(high-low+2*pad);
+  ctx.font="12px system-ui";ctx.fillStyle="#50616b";ctx.textAlign="right";
+  for(let j=0;j<=4;j++){
+    const value=low-pad+(high-low+2*pad)*j/4;
+    ctx.fillText("$"+num(Math.round(value)),60,y(value)+4);
+    ctx.fillStyle="#e6ebe9";ctx.fillRect(66,y(value),w-78,1);ctx.fillStyle="#50616b";
+  }
+  ctx.textAlign="center";
+  const ticks=Math.max(2,Math.floor((w-70)/135));
+  for(let i=0;i<ticks;i++){
+    const idx=Math.round((days.length-1)*i/(ticks-1));
+    ctx.fillText(days[idx].day.slice(0,7),Math.min(w-30,x(idx+1)),h-8);
+  }
+  for(const [j,color] of colors.entries()){
+    ctx.strokeStyle=color;ctx.lineWidth=j===0?2.4:1.8;ctx.beginPath();
+    series.forEach((row,i)=>ctx.lineTo(x(i),y(row[j])));
+    ctx.stroke();
+  }
+  const k=mouse===undefined?days.length:Math.min(days.length,Math.max(1,Math.round((mouse-66)*days.length/(w-78))));
+  if(mouse!==undefined){ctx.fillStyle="#8d9b9e";ctx.fillRect(x(k),12,1,h-46)}
+  get("legend").textContent=days[k-1].day+"  ·  Net "+money(series[k][0])+"  ·  Gross "+money(series[k][1])+(colors.length===3?"  ·  SPY "+money(series[k][2]):"");
+}
+chart.onpointermove=e=>draw(e.offsetX);
+chart.onpointerleave=()=>draw();
+get("spy").onchange=()=>draw();
+window.onresize=()=>draw();
+draw();
+let offset=0;
+for(const why of new Set(trades.map(t=>t.reason)))add(get("exit"),"option",why);
+function show(){
+  const sel=trades.filter(t=>t.symbol.includes(get("ticker").value.trim().toUpperCase())&&(!get("side").value||t.side===get("side").value)&&(!get("exit").value||t.reason===get("exit").value));
+  const rows=sel.slice(offset,offset+12).map(t=>[t.day,t.symbol,t.side,t.relative_volume.toFixed(1)+"×",t.entry_time,t.exit_time,t.shares,money(t.entry),money(t.exit),t.reason,money(t.net)]);
+  table("tape",["Date","Symbol","Side","RVOL","In","Out","Shares","Entry","Exit","Reason","Net"],rows);
+  get("prev").disabled=offset===0;get("next").disabled=offset+12>=sel.length;
+  get("count").textContent=(sel.length?num(offset+1)+"–"+num(offset+rows.length)+" of ":"")+num(sel.length)+" trades · "+money(sel.reduce((sum,t)=>sum+t.net,0));
+}
+for(const id of ["ticker","side","exit"])get(id).oninput=()=>{offset=0;show()};
+get("prev").onclick=()=>{offset-=12;show()};
+get("next").onclick=()=>{offset+=12;show()};
+show();
+</script>
+</html>

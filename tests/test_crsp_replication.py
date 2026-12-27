@@ -145,11 +145,13 @@ def lab(tmp_path, monkeypatch, venues):
 def _generated_idea(lab, tmp_path, code, title="cross-sectional rule", instruments=WIDE, universe="fakealp/wide", verdict="inconclusive"):
     path = tmp_path / f"{abs(hash(code))}.py"
     path.write_text(code, encoding="utf-8")
+    from hashlib import sha256
+    digest = sha256(path.read_bytes()).hexdigest()
     spec = {"strategy": "generated", "instruments": list(instruments), "interval": "1d", "start": "2016-01-01", "end": "2026-11-01", "has_funding": False,
             "proposal": title, **({"universe": universe} if universe else {})}
     hid, _ = lab.db.add_hypothesis(source="llm-code", family="generated", market_type="equity", title=title, rationale="r", spec=spec)
     eid = lab.db.add_experiment(hid, engine="vector", fidelity="bars", strategy="generated", params={"lookback": 20}, instruments=list(instruments), interval="1d",
-                                start="2016-01-01", end="2026-11-01", status="ok", meta={"code_path": str(path), "code_sha256": "x", "gross_target_limit": 1.0})
+                                start="2016-01-01", end="2026-11-01", status="ok", meta={"code_path": str(path), "code_sha256": digest, "gross_target_limit": 1.0})
     lab.db.add_verdict(hid, verdict, LUCK, best_experiment_id=eid, n_trials=7, details={"best_test_sharpe": 2.0})
     return hid
 

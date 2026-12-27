@@ -9,7 +9,19 @@ from mqlab.costs import CostModel
 
 NEW_YORK = "America/New_York"
 #: Exchange-traded funds cannot be told from stocks by ticker; these are the ones the lab's universes use.
-KNOWN_ETFS = frozenset("SPY QQQ IWM DIA EFA EEM TLT IEF SHY LQD HYG GLD SLV USO VNQ XLB XLE XLF XLI XLK XLP XLU XLV XLY XLC XLRE VTI VOO BND".split())
+KNOWN_ETFS = frozenset(
+    "SPY QQQ IWM DIA EFA EEM TLT IEF SHY LQD HYG GLD SLV USO VNQ XLB XLE XLF XLI XLK XLP XLU XLV XLY XLC XLRE VTI VOO BND "
+    "IWF IWD IWP IWS IWO IWN KRE XBI XRT XOP XHB ITA IYT SOXX EWJ EWU EWG EWC EWA EWH EWT EWY EWZ EWW "
+    "TIP MUB EMB AGG".split()
+)
+
+#: Forty of the largest US-listed companies at the end of 2018, the year before the stock universe's sample starts. Chosen
+#: as of then so the list does not select later winners. It is the author's list from memory of that ranking, not an
+#: index's official membership, and it leaves out companies since renamed (Facebook), with unusual tickers (Berkshire)
+#: or later reshaped by large spin-offs (Johnson & Johnson, Pfizer, AT&T, Merck, IBM, 3M), which is a mild survivorship bias.
+LARGE_STOCKS_2018 = ("MSFT", "AAPL", "AMZN", "GOOGL", "JPM", "XOM", "V", "WMT", "BAC", "UNH", "PG", "VZ", "CVX", "INTC", "MA", "KO", "HD", "WFC",
+                     "CSCO", "BA", "DIS", "PEP", "CMCSA", "ORCL", "C", "MCD", "ABT", "NFLX", "LLY", "ADBE", "MDT", "PM", "ABBV", "AMGN", "NKE",
+                     "UNP", "HON", "AVGO", "CRM", "PYPL")
 
 
 #: Alpaca Securities' brokerage fee schedule, revised 2026-11-17 (read 2026-12-03): no commission on US stocks and ETFs

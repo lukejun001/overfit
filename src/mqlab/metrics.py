@@ -37,10 +37,26 @@ def probabilistic_sharpe(returns: pd.Series, benchmark_sr_per_period: float = 0.
     sr = r.mean() / sd
     z = (r - r.mean()) / r.std(ddof=0)
     skew, kurt = float((z ** 3).mean()), float((z ** 4).mean())
+    return _probability(n, sr, skew, kurt, benchmark_sr_per_period)
+
+
+def _probability(n, sr, skew, kurt, benchmark_sr_per_period):
     denom = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr ** 2
     if denom <= 0:
         return float("nan")
     return float(_N.cdf((sr - benchmark_sr_per_period) * math.sqrt(n - 1) / math.sqrt(denom)))
+
+
+def rescore_summary(metrics: dict, trials: int, variance: float) -> float | None:
+    """Deflate a fixed rule's stored test statistics using the trial count at review time."""
+    n = metrics.get("n_periods", 0)
+    if n < 4 or not metrics.get("volatility") or any(metrics.get(k) is None for k in ("skew", "kurtosis", "sharpe_per_period")):
+        return None
+    # Undo pandas' finite-sample adjustment to recover the population moments used above.
+    skew = metrics["skew"] * (n - 2) / math.sqrt(n * (n - 1))
+    excess = ((metrics["kurtosis"] - 3) * (n - 2) * (n - 3) / (n - 1) - 6) / (n + 1)
+    value = _probability(n, metrics["sharpe_per_period"], skew, excess + 3, expected_max_sharpe(trials, variance))
+    return value if math.isfinite(value) else None
 
 
 def expected_max_sharpe(n_trials: int, sr_variance_per_period: float) -> float:

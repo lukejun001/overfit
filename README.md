@@ -1,7 +1,7 @@
 
-# multimarket-quant-lab
+# Overfit
 
-[![Tests](https://github.com/lukejun001/multimarket-quant-lab/actions/workflows/tests.yml/badge.svg)](https://github.com/lukejun001/multimarket-quant-lab/actions/workflows/tests.yml)
+[![Tests](https://github.com/lukejun001/overfit/actions/workflows/tests.yml/badge.svg)](https://github.com/lukejun001/overfit/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![Paper trading](https://img.shields.io/badge/trading-paper%20only-lightgrey.svg)
@@ -12,7 +12,7 @@ Connect a model, give it access to historical market data, and let it generate a
 
 Supports stocks, ETFs, futures, forex, crypto and other markets through 37 data sources. Most sources require no API key.
 
-[Live experiments](https://lukejun001.github.io/multimarket-quant-lab/) · [Documentation](docs/GUIDE.md)
+[Live experiments](https://lukejun001.github.io/overfit/) · [Documentation](docs/GUIDE.md)
 
 ## How it works
 
@@ -51,32 +51,34 @@ All results are public in the [experiment ledger](experiments/ledger.jsonl).
   <img src="docs/assets/ledger-browser-light.png" alt="Experiment ledger browser">
 </picture>
 
-[Browse results](https://lukejun001.github.io/multimarket-quant-lab/)
+[Browse results](https://lukejun001.github.io/overfit/)
 
 ## Quick start
 
-Requires Python 3.11+. No API keys or AI model required to get started.
+Use Python 3.12 and Git. The setup script creates a local environment, installs dependencies, loads the published research ledger, builds the experiment browser and checks the installation.
 
 ```bash
-git clone https://github.com/lukejun001/multimarket-quant-lab
-cd multimarket-quant-lab
-
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+git clone https://github.com/lukejun001/overfit
+cd overfit
+python3.12 setup_overfit.py
 ```
 
-On Windows, activate the environment with `.venv\Scripts\activate`.
+On Windows run `py -3.12 setup_overfit.py`. Open `data/app/ideas.html` in your browser.
+Add `--full` for WRDS, NautilusTrader and the test suite. To carry an existing portfolio over, use
+the [computer transfer instructions](docs/TRANSFER.md) on the first run. The observer can start at login on Windows, macOS and Linux.
+
+## Start on-demand research
+
+Ask Codex or Claude Code in this checkout to run a research session. Both can drive the lab from the
+conversation. For an independent foreground run, activate the virtual environment, start Docker and
+choose a signed-in CLI.
 
 ```bash
-python -m mqlab doctor
-python -m mqlab quickstart
-python -m mqlab app
+mqlab session start --agent codex --hours 4 --max-ideas 12 --dashboard
 ```
 
-`quickstart` reproduces one of the published experiments using public market data. `app` opens the local experiment browser.
-
-See the [installation guide](docs/GUIDE.md) for additional setup instructions.
+Use `--agent claude` for Claude Code. View progress with `mqlab research-status` in another terminal.
+The [on-demand guide](docs/GUIDE.md#on-demand-research) covers chat submissions, limits and recovery.
 
 ## Run with an AI model
 

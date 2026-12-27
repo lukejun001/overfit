@@ -159,6 +159,10 @@ def validate_spec(spec: dict[str, Any], universes: dict[str, dict[str, Any]]) ->
     """Normalise and bound-check a proposed spec. Raises ValueError with the exact reason it is not runnable."""
     allowed: dict[str, dict[str, Any]] = {}
     for u in universes.values():
+        # A ticker can be offered at more than one interval. Match the requested window before
+        # taking the first definition, e.g. SPY in the daily and the hourly Yahoo ETF universes.
+        if spec.get("interval") and u["interval"] != spec["interval"]:
+            continue
         for i in u["instruments"]:               # per instrument: does ITS adapter serve funding (cross universes mix both kinds)
             allowed.setdefault(i, {**u, "has_funding": any(k.value == "funding" for k in adapters.get(adapters.split_id(i)[0]).kinds)})
     instruments = list(spec.get("instruments") or [])
@@ -485,6 +489,12 @@ def judge_trials(db, hypothesis: dict[str, Any], runs: Iterable[Trial], threshol
         if "trades_at_dated_half_spread" in res.meta:     # how many trades were charged that day's own recorded spread
             meta["trades_at_dated_half_spread"] = res.meta["trades_at_dated_half_spread"]
         meta["holdout"] = summarize(r.iloc[dev_end:], ppy)
+        if name != "buy_and_hold" and res.turnover is not None and trials and trials[0]["strategy"] == "buy_and_hold":
+            from mqlab.validation_stats import evidence
+            locked = r.iloc[dev_end:]
+            hold = trials[0]["returns"].reindex(locked.index)
+            decisions = res.turnover.reindex(locked.index).fillna(0) > .0001
+            meta["holdout_evidence"] = evidence(locked, hold, decisions)
         eid = db.add_experiment(hid, engine=res.engine, fidelity=res.fidelity, strategy=name, params=params, status="ok", metrics_full=res.metrics,
                                 metrics_train=m_train, metrics_test=m_test, costs=res.costs, n_trades=res.n_trades,
                                 data_manifests=res.meta.get("data_manifests"), meta={**meta, **trial.meta}, **common)
@@ -522,6 +532,7 @@ def judge_trials(db, hypothesis: dict[str, Any], runs: Iterable[Trial], threshol
     final = max(active, key=lambda t: t["train"].get("sharpe") or -1e9)       # the rule to deploy: chosen on the development sample only
     ppy = final["ppy"]
     oos_m = summarize(oos, ppy)
+    details["walk_forward_summary"] = {k:oos_m.get(k) for k in ("volatility","skew","kurtosis","sharpe_per_period")}
     dev_sr, oos_sr = final["train"].get("sharpe") or 0.0, oos_m.get("sharpe") or 0.0
     sr_var = luck_bar_variance(len(oos))
     dsr = deflated_sharpe(oos, max(n_trials, 1), sr_var)
@@ -550,6 +561,9 @@ def judge_trials(db, hypothesis: dict[str, Any], runs: Iterable[Trial], threshol
     # How long a position lasts on average: gross exposure divided by the one-way turnover per bar.
     per_bar = float(final["full"].get("annual_turnover") or 0.0) / ppy
     holding_bars = 2.0 * float(final["full"].get("avg_gross_exposure") or 0.0) / per_bar if per_bar > 0 else float("inf")
+    if spec.get("engine") == "intraday":
+        # Returns are daily but the rule and the holding limit use five-minute bars.
+        holding_bars = final["full"]["average_holding_minutes"] / 5
     holding_limit = th["max_holding_bars"] if "max_holding_bars" in th else settings.max_holding_bars(spec["interval"])
     block_edges = np.cumsum([0] + [b - a for a, b in zip(active[0]["edges"][:-1], active[0]["edges"][1:])])
     positive_blocks = int(sum(float((1.0 + oos.iloc[a:b]).prod()) > 1.0 for a, b in zip(block_edges[:-1], block_edges[1:])))

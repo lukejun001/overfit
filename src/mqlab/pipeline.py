@@ -370,6 +370,9 @@ def test(lab, ids: Sequence[int] | None = None, limit: int | None = None, retest
         if lab.db.latest_verdict(row["id"]) and not retest:
             skipped.append({"hypothesis_id": row["id"], "reason": "already judged (use retest to judge it again; the new trials count against it)"})
             continue
+        if row["spec"].get("engine") == "intraday":
+            skipped.append({"hypothesis_id": row["id"], "reason": "minute replay requires mqlab intraday with a new window"})
+            continue
         hypothesis = _as_hypothesis(row)
         if row["spec"].get("strategy") == "generated":
             from mqlab.experiments.generated import run_generated
@@ -387,11 +390,19 @@ def test(lab, ids: Sequence[int] | None = None, limit: int | None = None, retest
 
 # ---- stage 3: promote ------------------------------------------------------------------------------------------------
 def engine_check(lab, config: dict[str, Any], end: Any) -> dict[str, Any]:
-    """Replay a frozen built-in rule through the NautilusTrader event engine: an order-by-order simulation that shares
-    no arithmetic with the bar engine. The rule must also make money there. Skipped (and said so) for generated code,
-    for funding-dependent rules (the bridge does not apply funding) and where NautilusTrader is not installed."""
-    if config["kind"] != "builtin":
-        return {"checked": False, "reason": "generated signal: only the bar engine evaluates it"}
+    """Cross-check maps of frozen weights on an independent execution engine."""
+    if config["kind"] == "generated":
+        from mqlab.verification_replay import inputs, crosscheck
+        try:
+            data = inputs(lab, config, end)
+            weights = _frozen_weights(lab, config, data)
+            result = crosscheck(lab, config, weights, data)
+            if isinstance(result, dict):
+                return result
+            return {"checked":True, "engine":"nautilus", "agrees":result.metrics["total_return"] > 0,
+                    "total_return":result.metrics["total_return"], "sharpe":result.metrics["sharpe"]}
+        except Exception as exc:
+            return {"checked":False,"reason":type(exc).__name__}
     if config["needs_funding"]:
         return {"checked": False, "reason": "funding-dependent rule: the event-engine bridge does not apply funding"}
     try:
@@ -438,6 +449,8 @@ def promote(lab, ids: Sequence[int] | None = None, capital: float | None = None)
     for hid in candidates:
         try:
             row, verdict = db.hypothesis(hid), db.latest_verdict(hid)
+            if row["spec"].get("engine") == "intraday":
+                raise ValueError("Intraday brackets require minute replay. The paper weight engine cannot execute them.")
             if verdict and db.imported_experiment(verdict.get("best_experiment_id")):
                 raise ValueError(f"idea {hid} was loaded from the published ledger, whose export does not carry the record of its locked "
                                  "holdout (nor generated code's file), so the holdout gate cannot be checked here. Judge it on this machine "
@@ -466,14 +479,25 @@ def promote(lab, ids: Sequence[int] | None = None, capital: float | None = None)
             ppy = float(exp["meta"].get("periods_per_year") or 252.0)
             std = float(details.get("oos_std_per_period") or (float(test_m.get("volatility") or 0.0) / math.sqrt(ppy)))
             mean = float(details["oos_mean_per_period"]) if "oos_mean_per_period" in details else float(test_m.get("sharpe_per_period") or 0.0) * std
-            holdout = exp["meta"].get("holdout")
+            verification = None
+            if details.get("thresholds") or verdict.get("deflated_sharpe") is not None:
+                from mqlab import verification as checks, trial_history
+                verification = checks.assess(db, hid, trial_history.History(db))
+                if not by_hand and not verification["eligible"]:
+                    raise ValueError("Verification required: " + ", ".join(verification["failed"]))
+            # A discretionary paper test should never reveal a still-sealed result.
+            holdout = exp["meta"].get("holdout") if not verification or "locked_holdout" in verification["checks"] else None
+            evidence = exp["meta"].get("holdout_evidence", {})
             gates = {"holdout": ({"checked": False, "reason": "judged before the locked holdout existed: re-test it (test ID --retest)"} if not holdout else
                                  {"checked": True, "periods": holdout.get("n_periods"), "sharpe": holdout.get("sharpe"), "total_return": holdout.get("total_return"),
-                                  "passed": (holdout.get("n_periods") or 0) >= 20 and (holdout.get("total_return") or 0.0) > 0}),
-                     "engine": engine_check(lab, config, config["end"])}
+                                  "passed": bool(evidence.get("passed") and (holdout.get("total_return") or 0.0) > 0)}),
+                     "engine": (verification["engine"] or {"checked":False,"reason":"run verification audit"}) if verification else engine_check(lab, config, config["end"]),
+                     "verification": verification or {"eligible":False,"reason":"Unverified manual or legacy experiment"}}
             failed = ([] if gates["holdout"].get("passed") else ["the locked holdout (" + (gates["holdout"].get("reason") or
                       f"return {gates['holdout'].get('total_return') or 0.0:+.1%} over {gates['holdout'].get('periods')} periods") + ")"]) \
                 + (["the event-engine replay (it lost money there)"] if gates["engine"].get("checked") and not gates["engine"]["agrees"] else [])
+            if not by_hand and not verification:
+                failed.append("missing current verification evidence")
             baseline = {"experiment_id": exp["id"], "verdict": verdict["verdict"], "periods_per_year": ppy, "test_periods": details.get("oos_periods") or test_m.get("n_periods"),
                         "test_sharpe": details.get("best_test_sharpe", test_m.get("sharpe")), "mean_per_period": mean, "std_per_period": std,
                         "max_drawdown": details.get("best_test_max_drawdown", test_m.get("max_drawdown")), "gates": gates}
@@ -519,6 +543,10 @@ def _frozen_weights(lab, config: dict[str, Any], data) -> pd.DataFrame:
     from mqlab.experiments.generated import sandbox
     from mqlab.experiments.signal_contract import cap_weights
     source = generated_code_file(config["code_path"]).read_text(encoding="utf-8")
+    if config.get("code_sha256"):
+        from hashlib import sha256
+        if sha256(source.encode()).hexdigest() != config["code_sha256"]:
+            raise ValueError("Archived signal changed since the experiment")
     trials = [t for t in sandbox(source, data, len(data.prices)) if t["params"] == config["params"]]
     if not trials:
         raise ValueError("the archived signal no longer offers the frozen parameter set")
@@ -878,7 +906,18 @@ def status(lab) -> dict[str, Any]:
     rows = db.deployments(status=None)
     reviews = [{**review(lab, d), "latest_verdict": latest.get(d["hypothesis_id"])} for d in rows if d["status"] in ("active", "stopped")]
     state = db.ledger_state()
-    return {"ideas": len(db.hypotheses()), "untested": len(db.untested()), "verdicts": verdicts, "by_source": by_source,
+    qualification = {}
+    if "promising" in verdicts:
+        from mqlab import trial_history, verification
+        history = trial_history.History(db)
+        for hid, decision in latest.items():
+            if decision == "promising":
+                try:
+                    assessment = verification.assess(db,hid,history)
+                    qualification[hid] = {k:assessment[k] for k in ("stage","score","trials","failed")}
+                except (KeyError, ValueError, OSError):
+                    qualification[hid] = {"stage":"unconfirmed","failed":["missing evidence"]}
+    return {"ideas": len(db.hypotheses()), "untested": len(db.untested()), "verdicts": verdicts, "by_source": by_source, "qualification": qualification,
             **({"ledger": db_ledger_line(state)} if state["state"] in ("empty", "seeded") else {}),
             "forward_tests": {"active": sum(1 for r in reviews if r["status"] == "active"), "stopped": sum(1 for r in reviews if r["status"] != "active"),
                               "deployments": reviews},
@@ -1378,9 +1417,11 @@ def replicate(lab, hypothesis_id: int, start: Any = None, end: Any = None, instr
     for a whole universe (`_not_generic`). Two outcomes are reported and recorded NOWHERE, so they do not count among
     the replications the bar is corrected for: "cannot_replicate" (the code names an input the data lacks on every bar
     of the window) and "not_testable" (the frozen rule never traded there)."""
-    from mqlab.metrics import sharpe, summarize
     db = lab.db
     row, verdict = db.hypothesis(int(hypothesis_id)), db.latest_verdict(int(hypothesis_id))
+    intraday = row["spec"].get("engine") == "intraday"
+    if intraday and (not start or not end or universe or instruments):
+        raise ValueError("For an intraday replication specify --start and --end only. The stock cohort stays fixed.")
     if not verdict or not verdict.get("best_experiment_id"):
         raise ValueError("no tested parameter set to replicate (run the test stage first)")
     exp = db.rows("SELECT * FROM experiments WHERE id = ?", (verdict["best_experiment_id"],))[0]
@@ -1415,17 +1456,26 @@ def replicate(lab, hypothesis_id: int, start: Any = None, end: Any = None, instr
         if not (before or after):
             raise ValueError(f"the replication sample must not overlap the one the idea was developed on ({old_start} to {old_end}): "
                              "give dates wholly before or after it, or other instruments")
+    if intraday:
+        from mqlab.intraday import frozen_replay
+        for prior in db.experiments(int(hypothesis_id)):
+            if prior["meta"].get("replication") and _utc(start) < _utc(prior["end"]) and _utc(end) > _utc(prior["start"]):
+                raise ValueError("These dates overlap an earlier replication of this rule.")
+        res, hold = frozen_replay(row, start, end)
+        if not res.n_trades:
+            return {"status": "not_testable", "recorded": False, "replicated": None, "reason": "No trades in this window"}
+        return _assess_replication(lab, row, verdict, exp, res, hold, instruments, start, end, universe, window)
     needs_funding = bool(row["spec"].get("has_funding")) if generated else "funding" in strategies.STRATEGIES[exp["strategy"]].needs
     config = {"kind": "generated" if generated else "builtin", "strategy": exp["strategy"], "params": exp["params"], "instruments": instruments,
               "interval": exp["interval"], "needs_funding": needs_funding, "gross_limit": float(exp["meta"].get("gross_target_limit") or 1.0),
-              **({"code_path": exp["meta"]["code_path"]} if generated else {})}
+              **({"code_path": exp["meta"]["code_path"], "code_sha256": exp["meta"].get("code_sha256")} if generated else {})}
     data = lab.backtest_inputs(instruments, start, end, exp["interval"], needs_funding=needs_funding, features=generated)
-    earlier = sum(1 for e in db.rows("SELECT meta FROM experiments") if e["meta"].get("replication"))
     where = {"hypothesis_id": int(hypothesis_id), "title": row["title"], "universe": universe, "window": window, "start": str(start), "end": str(end),
              "n_instruments": len(instruments)}
 
     def not_recorded(status: str, reason: str) -> dict[str, Any]:
         """An outcome that is no test of the rule: reported, recorded nowhere, and not counted among the replications."""
+        earlier = sum(1 for e in db.rows("SELECT meta FROM experiments") if e["meta"].get("replication"))
         return {**where, "status": status, "recorded": False, "replicated": None, "replications_run_before_this_one": earlier, "reason": reason}
     if generated:
         if not exp["meta"].get("code_path"):
@@ -1446,6 +1496,15 @@ def replicate(lab, hypothesis_id: int, start: Any = None, end: Any = None, instr
         return not_recorded("not_testable", f"not testable here: the frozen rule never traded on {universe or 'these instruments'} from "
                                             f"{data.prices.index[0].date()} to {data.prices.index[-1].date()}. Nothing was recorded")
     hold = data.run(strategies.run("buy_and_hold", data.prices, {}), "buy_and_hold", {})
+    return _assess_replication(lab, row, verdict, exp, res, hold, instruments, start, end, universe, window, data)
+
+
+def _assess_replication(lab, row, verdict, exp, res, hold, instruments, start, end, universe, window, data=None):
+    from mqlab.metrics import sharpe, summarize
+    db, hypothesis_id = lab.db, row["id"]
+    earlier = sum(1 for e in db.rows("SELECT meta FROM experiments") if e["meta"].get("replication"))
+    old_start, old_end = _date(exp["start"]), _date(exp["end"])
+    index = data.prices.index if data is not None else res.returns.index[1:]
     ppy, r, b = res.meta["periods_per_year"], res.returns.iloc[1:], hold.returns.iloc[1:]
     diluted = workflow.basket_diluted(hold.weights)
     if diluted:          # the buy-and-hold book was left materially in cash: exposure is to the basket of what traded each bar
@@ -1459,10 +1518,12 @@ def replicate(lab, hypothesis_id: int, start: Any = None, end: Any = None, instr
     spreads = ("per-date spreads carried by the data" if getattr(data, "spreads", None) is not None
                else "each instrument's fixed half-spread from its cost model")
     passed = t_net >= needed_t and t_residual >= needed_t and res.n_trades >= 10
-    rep_start, rep_end = _utc(data.prices.index[0]), _utc(data.prices.index[-1])      # the dates actually run, not the ones asked for
+    if data is None:
+        spreads = "time-dependent spread and slippage with minute impact"
+    rep_start, rep_end = _utc(index[0]), _utc(index[-1])
     independent = not ((old_start is None or rep_end >= _utc(old_start)) and (old_end is None or rep_start <= _utc(old_end)))
     out = {"hypothesis_id": int(hypothesis_id), "title": row["title"], "params": exp["params"], "instruments": instruments,
-           "start": str(data.prices.index[0]), "end": str(data.prices.index[-1]), "bars": int(len(r)), "days": days, "trades": int(res.n_trades),
+           "start": str(index[0]), "end": str(index[-1]), "bars": int(len(r)), "days": days, "trades": int(res.n_trades),
            "sharpe": m.get("sharpe"), "total_return": m.get("total_return"), "max_drawdown": m.get("max_drawdown"), "t_stat": t_net,
            "beta_to_buy_and_hold": beta, "sharpe_after_removing_market_exposure": sharpe(residual, ppy), "t_stat_after_removing_market_exposure": t_residual,
            "buy_and_hold_sharpe": summarize(hold.returns.iloc[1:], ppy).get("sharpe"), "needed_t_stat": needed_t, "replicated": passed,

@@ -14,7 +14,8 @@ def data_dir() -> Path:
 
 
 def cache_dir() -> Path:
-    p = data_dir() / "cache"
+    # The supervisor can give a worker a disposable cache without relocating the ledger.
+    p = Path(os.environ["MQLAB_ROUND_CACHE"]) if os.environ.get("MQLAB_ROUND_CACHE") else data_dir() / "cache"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -35,6 +36,11 @@ def generated_code_file(code_path: str | os.PathLike | None) -> Path:
     target = (REPO_ROOT / str(code_path)).resolve()
     if not os.path.normcase(str(target)).startswith(folder + os.sep):
         raise ValueError(f"the ledger names signal code outside experiments/generated/ ({str(code_path)[:120]!r}); it is not read")
+    if not target.exists() and target.parent == GENERATED_DIR.resolve():
+        # Restored archives stay in git-ignored local storage.
+        private = data_dir() / "signals" / target.name
+        if private.is_file() and private.resolve().is_relative_to(data_dir().resolve()):
+            return private
     return target
 
 

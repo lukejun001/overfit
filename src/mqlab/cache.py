@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from mqlab.paths import cache_dir
+from mqlab.paths import cache_dir, data_dir
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -65,7 +66,10 @@ def write(path: Path, df: pd.DataFrame, provenance: dict[str, Any]) -> dict[str,
 def get_or_fetch(path: Path, fetch: Callable[[], pd.DataFrame], provenance: dict[str, Any], refresh: bool = False) -> tuple[pd.DataFrame, dict[str, Any]]:
     """The cached frame and its manifest; calls `fetch` (a real network request) only on a miss or `refresh`."""
     if not refresh:
-        cached, record = read(path), manifest(path)
+        source = path
+        if os.environ.get("MQLAB_ROUND_CACHE") and not path.exists() and path.is_relative_to(cache_dir()):
+            source = data_dir() / "cache" / path.relative_to(cache_dir())
+        cached, record = read(source), manifest(source)
         if cached is not None and record is not None:
             return cached, {**record, "cache": "hit"}
     df = fetch()

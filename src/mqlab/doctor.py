@@ -175,7 +175,7 @@ def _model() -> dict[str, Any]:
     from mqlab import llm
     from mqlab.paths import load_env
     load_env()
-    clis = {name: bool(shutil.which(name)) for name in ("opencode", "claude")}
+    clis = {name: bool(shutil.which(name)) for name in ("opencode", "claude", "codex")}
     keys = sorted(k for k in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "AIHUBMIX_API_KEY") if os.environ.get(k))
     try:
         default = llm.default_spec()
