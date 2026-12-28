@@ -132,6 +132,8 @@ def test_stop_and_timeout_terminate_the_worker(monkeypatch):
     children = []
 
     def slow(cmd, **kwargs):
+        if "mqlab.session_worker" not in cmd:
+            return original(cmd, **kwargs)
         assert kwargs["env"]["OPENBLAS_NUM_THREADS"] == "1"
         child = original([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
         children.append(child)

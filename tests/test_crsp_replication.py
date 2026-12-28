@@ -144,7 +144,8 @@ def lab(tmp_path, monkeypatch, venues):
 
 def _generated_idea(lab, tmp_path, code, title="cross-sectional rule", instruments=WIDE, universe="fakealp/wide", verdict="inconclusive"):
     path = tmp_path / f"{abs(hash(code))}.py"
-    path.write_text(code, encoding="utf-8")
+    # Exercise Windows-format archives on every runner.
+    path.write_text(code, encoding="utf-8", newline="\r\n")
     from hashlib import sha256
     digest = sha256(path.read_bytes()).hexdigest()
     spec = {"strategy": "generated", "instruments": list(instruments), "interval": "1d", "start": "2016-01-01", "end": "2026-11-01", "has_funding": False,

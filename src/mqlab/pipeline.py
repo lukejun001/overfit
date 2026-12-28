@@ -542,11 +542,13 @@ def _frozen_weights(lab, config: dict[str, Any], data) -> pd.DataFrame:
         return strategies.run(config["strategy"], data.prices, ctx, **config["params"]).reindex(columns=data.prices.columns)
     from mqlab.experiments.generated import sandbox
     from mqlab.experiments.signal_contract import cap_weights
-    source = generated_code_file(config["code_path"]).read_text(encoding="utf-8")
+    # Hash the exact archived bytes before any platform-specific newline conversion.
+    content = generated_code_file(config["code_path"]).read_bytes()
     if config.get("code_sha256"):
         from hashlib import sha256
-        if sha256(source.encode()).hexdigest() != config["code_sha256"]:
+        if sha256(content).hexdigest() != config["code_sha256"]:
             raise ValueError("Archived signal changed since the experiment")
+    source = content.decode("utf-8")
     trials = [t for t in sandbox(source, data, len(data.prices)) if t["params"] == config["params"]]
     if not trials:
         raise ValueError("the archived signal no longer offers the frozen parameter set")

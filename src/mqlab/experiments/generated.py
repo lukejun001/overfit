@@ -196,7 +196,7 @@ def sandbox(source: str, data: BacktestInputs, count: int, timeout: float = 45, 
     with TemporaryDirectory(prefix="mqlab-signal-") as directory:
         stage = Path(directory)
         stage.chmod(0o755)  # The sandbox runs as an unprivileged UID.
-        (stage / "generated.py").write_text(source, encoding="utf-8")
+        (stage / "generated.py").write_bytes(source.encode("utf-8"))
         if transport == "json":
             (stage / "panel.json").write_text(json.dumps(_json_payload(prices, data), allow_nan=False), encoding="utf-8")
             entry, files = "signal_sandbox.py", [path / "signal_sandbox.py", path / "signal_contract.py"]

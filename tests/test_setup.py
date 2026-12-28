@@ -78,8 +78,11 @@ def test_login_launchers_are_portable(tmp_path, monkeypatch):
     python = root / ".venv/bin/python"
     _, mac = startup.login_file(root, python, "darwin")
     assert plistlib.loads(mac)["ProgramArguments"] == [str(python), "-m", "mqlab.startup"]
-    _, linux = startup.login_file(root, python, "linux")
-    assert f'ExecStart="{python}" -m mqlab.startup' in linux.decode()
+    from pathlib import PurePosixPath
+    linux_root = PurePosixPath("/opt/Trading Projects")
+    linux_python = linux_root / ".venv/bin/python"
+    _, linux = startup.login_file(linux_root, linux_python, "linux")
+    assert f'ExecStart="{linux_python}" -m mqlab.startup' in linux.decode()
     path, windows = startup.login_file(root, python, "win32")
     assert path.suffix == ".cmd" and b"pythonw.exe" in windows and b"mqlab.startup" in windows
 
