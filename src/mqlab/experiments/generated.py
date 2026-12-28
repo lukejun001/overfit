@@ -394,4 +394,4 @@ def run_generated(lab: Lab, hypothesis: dict, source: str | None, revise: Callab
             code = None
 
     # positional: callers may wrap the judge; the instrument returns are read from the same cached panel when needed
-    return workflow.judge_trials(lab.db, hypothesis, trials(), None, workflow.instrument_returns(lab, spec))
+    return workflow.judge_trials(lab.db, hypothesis, trials(), {"adaptive": True}, workflow.instrument_returns(lab, spec))

@@ -141,8 +141,9 @@ def report(state):
             if best:
                 total, score = verification.checked_score(best, latest, history)
                 reviewed = {"current_trials": total, "current_deflated_sharpe": score}
-                if latest["verdict"]=="promising":
-                    reviewed["qualification"] = verification.assess(lab.db,hid,history)["stage"]
+                if latest["verdict"]=="promising" or "holdout_evidence" in best["meta"]:
+                    assessment=verification.assess(lab.db,hid,history)
+                    reviewed.update(qualification=assessment["stage"],forward=assessment["forward"])
             replications = [e["meta"]["result"] for e in experiments
                             if e["meta"].get("replication") and "result" in e["meta"]]
             results.append({**event, **reviewed, "verdict": latest["verdict"], "message": latest["reason"],

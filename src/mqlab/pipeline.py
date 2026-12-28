@@ -15,7 +15,7 @@ Stage boundaries, stated plainly:
   * The code-writing proposers (`code`, `rdagent`) test as they propose: each verdict steers the next idea. They call
     this module's own judge on the same data, engine and costs, so `test` has nothing left to do for those ideas, but
     can re-test them later (`test ID --retest`) from the archived code.
-  * Automatic promotion asks more than the verdict. The idea must make money on the locked holdout (the last 15 % of
+  * Automatic promotion asks more than the verdict. The idea must make money on the locked holdout (the end of
     history, which no choice or verdict ever saw), and a built-in strategy must also make money when the same rule is
     replayed through the NautilusTrader event engine. An idea that fails is recorded as rejected and not retried.
   * A forward test is evidence only once it has run for a while. `review` says "too_early" below 20 marks, and after
@@ -476,6 +476,7 @@ def promote(lab, ids: Sequence[int] | None = None, capital: float | None = None)
                       "gross_limit": float(exp["meta"].get("gross_target_limit") or 1.0), "risk_scale": 1.0,
                       **({"code_path": exp["meta"]["code_path"], "code_sha256": exp["meta"]["code_sha256"]} if generated else {})}
             details, test_m = verdict.get("details") or {}, exp["metrics_test"]
+            config["thresholds"] = details.get("thresholds")
             ppy = float(exp["meta"].get("periods_per_year") or 252.0)
             std = float(details.get("oos_std_per_period") or (float(test_m.get("volatility") or 0.0) / math.sqrt(ppy)))
             mean = float(details["oos_mean_per_period"]) if "oos_mean_per_period" in details else float(test_m.get("sharpe_per_period") or 0.0) * std
@@ -490,7 +491,8 @@ def promote(lab, ids: Sequence[int] | None = None, capital: float | None = None)
             evidence = exp["meta"].get("holdout_evidence", {})
             gates = {"holdout": ({"checked": False, "reason": "judged before the locked holdout existed: re-test it (test ID --retest)"} if not holdout else
                                  {"checked": True, "periods": holdout.get("n_periods"), "sharpe": holdout.get("sharpe"), "total_return": holdout.get("total_return"),
-                                  "passed": bool(evidence.get("passed") and (holdout.get("total_return") or 0.0) > 0)}),
+                                  "passed": (verification["checks"].get("locked_holdout",False) if verification else
+                                             bool(evidence.get("passed") and (holdout.get("total_return") or 0.0) > 0))}),
                      "engine": (verification["engine"] or {"checked":False,"reason":"run verification audit"}) if verification else engine_check(lab, config, config["end"]),
                      "verification": verification or {"eligible":False,"reason":"Unverified manual or legacy experiment"}}
             failed = ([] if gates["holdout"].get("passed") else ["the locked holdout (" + (gates["holdout"].get("reason") or
@@ -568,7 +570,7 @@ def frozen_backtest(lab, config: dict[str, Any]) -> pd.Series:
     data = lab.backtest_inputs(config["instruments"], config["start"], config.get("end"), config["interval"], needs_funding=config["needs_funding"], features=generated)
     res = data.run(_frozen_weights(lab, config, data), config["strategy"], config["params"], gross_target_limit=config["gross_limit"] if generated else None)
     r = res.returns.iloc[1:]
-    return r.iloc[:workflow.sample_plan(len(r), workflow.DEFAULT_THRESHOLDS)[1]]
+    return r.iloc[:workflow.sample_plan(len(r), config.get("thresholds") or workflow.DEFAULT_THRESHOLDS)[1]]
 
 
 def _one_stepper():
@@ -916,7 +918,7 @@ def status(lab) -> dict[str, Any]:
             if decision == "promising":
                 try:
                     assessment = verification.assess(db,hid,history)
-                    qualification[hid] = {k:assessment[k] for k in ("stage","score","trials","failed")}
+                    qualification[hid] = {k:assessment[k] for k in ("stage","score","trials","failed","confirmed","forward")}
                 except (KeyError, ValueError, OSError):
                     qualification[hid] = {"stage":"unconfirmed","failed":["missing evidence"]}
     return {"ideas": len(db.hypotheses()), "untested": len(db.untested()), "verdicts": verdicts, "by_source": by_source, "qualification": qualification,

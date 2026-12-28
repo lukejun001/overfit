@@ -128,7 +128,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 22px; max-width: 80ch
   </div>
   <footer>
     <p><strong>Promising</strong>: passed every check below. <strong>Negative</strong>: lost money, or failed a re-test on new data. <strong>Inconclusive</strong>: made money in testing but could not be told apart from luck, or never traded enough to judge. Sharpe is return divided by risk, per year, after costs; above 1 is good, below 0 loses money.</p>
-    <p>The last 15% of every sample is locked away and is not shown here on purpose: it takes no part in a verdict, and looking at it would spoil it as a final check. All trades are simulated; no real orders are placed.</p>
+    <p>Each frozen sample has a separate final window. Decisions about research candidates use development results only. All trading here is simulated.</p>
   </footer>
 </main>
 <div class="backdrop" id="backdrop" hidden></div>
@@ -244,10 +244,16 @@ function fact(dl, name, value) { if (value !== null && value !== undefined && va
 function detail(i) {
   const kids = [];
   kids.push(h("header", {}, h("div", {}, h("div", { class: "under", text: "Idea " + i.id + " · proposed " + day(i.created) + " · " + i.source_label }),
-    h("h3", { id: "dtitle", text: i.title }), pill(i.verdict)), h("button", { type: "button", class: "close", id: "close", text: "Close", onclick: closeDetail })));
+    h("h3", { id: "dtitle", text: i.title }), pill(i.verification?.stage || i.verdict)), h("button", { type: "button", class: "close", id: "close", text: "Close", onclick: closeDetail })));
   kids.push(h("div", { class: "verdictline " + i.verdict }, h("div", { class: "prose", text: i.reason }), i.judged_at ? h("div", { class: "under", text: "Initial screen · " + day(i.judged_at) }) : null));
   if (i.verification) {
     const v=i.verification;
+    if(v.forward){
+      const f=v.forward;
+      kids.push(h("p",{text:"Paper evidence · "+f.state+" · "+f.days+" complete test days"+
+        (f.replacement_days?" · separate validation window "+(f.replacement_collected||0)+"/"+f.replacement_days:"")+
+        (f.next_checkpoint?" · next check at "+f.next_checkpoint+" test days":"")}));
+    }
     const score=v.score==null?"unavailable":v.score.toFixed(3);
     kids.push(h("p",{text:"Review across "+v.trials+" related trial variants · current deflated score "+score+
       (v.stage?" · "+v.stage:"")+(v.failed?.length?" · outstanding checks include "+v.failed.join(", "):"")}));

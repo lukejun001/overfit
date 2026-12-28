@@ -28,9 +28,9 @@ def benchmark(tape, days, index, capital):
     return vector.run_weights(series, weights, cost, capital=capital, lag=0, periods_per_year=252)
 
 
-def replay(tape, rules, days, selected, progress, *, replication=False):
+def replay(tape, rules, days, selected, progress, *, replication=False, thresholds=None):
     """Compound within each evaluation period. Start the walk-forward sample at the specified capital."""
-    edges, boundary = workflow.sample_plan(len(selected), workflow.DEFAULT_THRESHOLDS, 252, single_setting=True)
+    edges, boundary = workflow.sample_plan(len(selected), thresholds or workflow.DEFAULT_THRESHOLDS, 252, single_setting=True)
     if replication:
         edges, boundary = [0, len(selected)], len(selected)
     seed = max(d for d in days if d < rules.start)
@@ -134,6 +134,9 @@ def prepare_inputs(tape, days, rules, progress):
 
 
 def run(lab, config, source, progress):
+    from mqlab import power
+    config = dict(config)
+    frequency = config.pop("decisions_per_year", 126)
     try:
         rules = Rules(**config)
     except (TypeError, AttributeError) as exc:
@@ -149,15 +152,17 @@ def run(lab, config, source, progress):
         if prior.get("engine") == "intraday" and prior["start"] == rules.start and prior["end"] == rules.end and all(
                 prior["params"].get(k, Rules.__dataclass_fields__[k].default) == v for k, v in params.items()):
             raise ValueError(f"This exact experiment is already in the ledger as #{old['id']}.")
+    spec["decisions_per_year"] = frequency
+    th = {**workflow.DEFAULT_THRESHOLDS, **power.thresholds([d for d in days if d>=rules.start],spec)}
     hypothesis = dict(title=rules.title, rationale=rules.reason, source=source, family="intraday",
                       market_type="equity", spec=spec)
     with TemporaryDirectory(prefix="mqlab-intraday-", dir=data_dir()) as tmp:
         tape = Tape(os.environ.get("MQLAB_INTRADAY_SCRATCH") or tmp)
         selected = prepare_inputs(tape, days, rules, progress)
-        result, spy, test, trades = replay(tape, rules, days, selected, progress)
+        result, spy, test, trades = replay(tape, rules, days, selected, progress, thresholds=th)
     trials = [workflow.Trial("buy_and_hold", {}, spy, meta={"benchmark": "SPY"}),
               workflow.Trial(rules.setup, params, result, meta={"signal": "5m", "execution": "1m"})]
-    verdict = workflow.judge_trials(lab.db, hypothesis, trials)
+    verdict = workflow.judge_trials(lab.db, hypothesis, trials, th)
     dest = data_dir() / "intraday" / str(verdict["hypothesis_id"])
     dest.mkdir(parents=True, exist_ok=True)
     test.to_csv(dest / "daily.csv", index=False)

@@ -39,6 +39,12 @@ On Windows replace `python3.12` with `py -3.12`. If you keep the snapshot as an 
 the signed-in GitHub CLI for both reads. A repeat run recognizes the same snapshot and preserves
 subsequent observations. A different snapshot requires a fresh checkout.
 
+To upgrade an existing observer, pause polling with Control-C, run `git pull --ff-only`,
+then use the existing environment to run `mqlab verification migrate --session ID` and
+`mqlab verification review --session ID --refresh`. Resume polling with the command below.
+Migration is safe to repeat. It may need the original feeds and Docker for missing evidence.
+Snapshots made after migration include the saved evidence, enrollment protocols and paper marks.
+
 The settings repository supplies `overfit.env` and an optional WRDS `pgpass.conf`. Setup copies
 known keys, rewrites the password file path for this computer, defaults to temporary session
 caches and sets the Turso mirror to read-only. Existing nonempty settings take priority. You can

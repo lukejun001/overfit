@@ -167,7 +167,7 @@ def collect(lab) -> dict[str, Any]:
             if latest["verdict"] == "promising":
                 try:
                     assessment = verification.assess(db,hid,history_index)
-                    qualification.update(stage=assessment["stage"],failed=assessment["failed"])
+                    qualification.update(stage=assessment["stage"],failed=assessment["failed"],forward=assessment["forward"])
                 except (KeyError, ValueError, OSError):
                     qualification.update(stage="unconfirmed",failed=["replay unavailable"])
         instruments = instrument_list(spec.get("instruments"))

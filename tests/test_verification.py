@@ -107,7 +107,7 @@ def test_qualification_fails_closed_and_rechecks_after_another_look(tmp_path, mo
             metrics_test=dict(n_periods=1000, sharpe_per_period=0.4, volatility=0.2, skew=0, kurtosis=3),
         )
 
-    eid = experiment({"holdout_evidence": {"passed": True}, "holdout": {"total_return": 0.1}})
+    eid = experiment({"holdout_evidence": {"passed": True,"days":500,"decision_days":100}, "holdout": {"total_return": 0.1}})
     db.add_verdict(hid, "promising", "candidate", best_experiment_id=eid, details={"single_setting": True})
     cfg, _, _ = frozen(db, hid)
     record = dict(

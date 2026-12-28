@@ -33,7 +33,13 @@ def connect(db):
     CREATE TABLE IF NOT EXISTS observations(
         hid INTEGER NOT NULL, day TEXT NOT NULL, through INTEGER NOT NULL, complete INTEGER NOT NULL,
         captured TEXT NOT NULL, equity REAL NOT NULL, positions TEXT NOT NULL, fills TEXT NOT NULL,
-        PRIMARY KEY(hid,day));""")
+        PRIMARY KEY(hid,day));
+    CREATE TABLE IF NOT EXISTS protocols(
+        hid INTEGER PRIMARY KEY, signature TEXT NOT NULL, registered TEXT NOT NULL, first_day TEXT NOT NULL,
+        version INTEGER NOT NULL, family INTEGER NOT NULL, minimum INTEGER NOT NULL, replacement INTEGER NOT NULL,
+        frequency REAL NOT NULL, effect REAL NOT NULL, locked_days INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS market_marks(
+        day TEXT PRIMARY KEY, spy REAL NOT NULL, cash REAL NOT NULL, captured TEXT NOT NULL);""")
     return conn
 
 
@@ -59,7 +65,22 @@ def enroll(db, ids, now):
                 (hid, now.isoformat(), first, cfg["kind"], trial_history.fingerprint(cfg), cfg["capital"]),
             )
             conn.execute("UPDATE accounts SET enabled=1 WHERE hid=?", (hid,))
+    register_accounts(db,ids,now)
     return status(db)
+
+
+def register_accounts(db,ids,now):
+    from mqlab import confirmation, verification
+    with closing(connect(db)) as conn:
+        enrolled = {r[0] for r in conn.execute("SELECT hid FROM accounts WHERE enabled=1")}
+    for hid in sorted(enrolled.intersection(ids)):
+        cfg,exp,v=frozen(db,hid)
+        if not exp or not v:
+            continue
+        audit=verification.read_record(db,f"audit-{hid}.json")
+        if audit.get("frozen") != trial_history.fingerprint(cfg):
+            audit={}
+        confirmation.register(db,hid,cfg,exp,v,audit,now)
 
 
 def status(db):
@@ -250,6 +271,20 @@ def step(lab, now=None, market_cache=None):
                         updates += int(save_mark(conn, hid, day, through, through == close, now, equity, held, fills))
                 except Exception as exc:
                     errors[hid] = f"{type(exc).__name__}: {exc}"[:160]
+        from mqlab.confirmation import capture_reference
+        try:
+            captured = capture_reference(db,now)
+            if captured:
+                from mqlab import ledger_sync, verification
+                if ledger_sync.configured():
+                    trial_history.refresh(db)
+                enrolled=[a["hid"] for a in accounts]
+                if enrolled:
+                    summary=verification.review(db,enrolled)
+                    trial_history.save(trial_history.root(db)/"forward-review.json",to_py(summary))
+        except Exception as exc:
+            # Keep the observer alive during provider outages. Never invent a reference return.
+            errors["forward_review"] = type(exc).__name__
     return {"updates": updates, "errors": errors, "as_of": now.isoformat(), **status(db)}
 
 

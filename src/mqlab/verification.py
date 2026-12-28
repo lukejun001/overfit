@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -69,13 +70,14 @@ def assess(db, hid, history, cohort=None):
     stage = "screened" if checks["screen"] else verdict["verdict"]
     if checks["screen"] and not all(checks.values()):
         stage = "unconfirmed"
+    from mqlab.confirmation import assess_forward
+    forward = assess_forward(db,hid,cfg,exp,verdict,audit,all(checks.values()))
     # Do not consult sealed performance until every earlier stage passed.
     if all(checks.values()):
-        hold = exp["meta"].get("holdout_evidence", {})
-        checks["locked_holdout"] = bool(
-            hold.get("passed") and (exp["meta"].get("holdout", {}).get("total_return") or 0) > 0
-        )
+        checks["locked_holdout"] = bool(forward.get("holdout_passed"))
         stage = "paper eligible" if checks["locked_holdout"] else "holdout insufficient"
+        if forward["state"] in ("confirmed","degraded"):
+            stage=forward["state"]
     return dict(
         id=hid,
         initial=verdict["verdict"],
@@ -83,7 +85,9 @@ def assess(db, hid, history, cohort=None):
         trials=total,
         score=score,
         checks=checks,
-        eligible=all(checks.values()),
+        eligible=all(checks.values()) and stage!="degraded",
+        confirmed=stage=="confirmed",
+        forward=forward,
         failed=[k for k, v in checks.items() if not v],
         independent_checks=len(replicas),
         stress=scenarios,
@@ -103,7 +107,12 @@ def session_ids(session_id):
 def review(db, ids):
     history = trial_history.History(db)
     reports, selection, rows, panels = {}, {}, [], {}
+    saved = read_record(db, "selection.json")
+    # A filtered review must not shrink a previously evaluated comparison group.
+    cohort_ids = set(ids)
     for hid in ids:
+        cohort_ids.update(saved.get(str(hid), {}).get("ids", []))
+    for hid in sorted(cohort_ids):
         cfg, _, _ = frozen(db, hid)
         record = read_record(db, f"audit-{hid}.json")
         if record.get("frozen") == trial_history.fingerprint(cfg) and record.get("replay_matches"):
@@ -117,7 +126,6 @@ def review(db, ids):
             selection[str(hid)] = {**result, "history": history.key}
     for hid in ids:
         rows.append(assess(db, hid, history, selection.get(str(hid), {"available": False})))
-    saved = read_record(db, "selection.json")
     saved.update(selection)
     trial_history.save(trial_history.root(db) / "selection.json", saved)
     return {
@@ -179,12 +187,28 @@ def command(args, display):
     from contextlib import closing
 
     paths.load_env()
+    if args.action=="power":
+        from mqlab import power
+        display(power.plan(args.days,args.decisions_per_year,args.effect,trials=args.trials))
+        return 0
+    if args.action=="calibrate":
+        from mqlab.calibration import calibrate
+        display(calibrate(args.simulations,args.seed))
+        return 0
     lab = Lab(str(data_dir() / "experiments.sqlite"))
     db = lab.db
     if args.watch is not None and (args.action != "step" or args.watch < 60):
         raise ValueError("Use --watch with step and a polling interval of at least 60 seconds")
     if args.action == "status":
-        display(shadow.status(db))
+        status=shadow.status(db)
+        history=trial_history.History(db)
+        for account in status["accounts"]:
+            try:
+                result=assess(db,account["hid"],history)
+                account.update(stage=result["stage"], confirmed=result["confirmed"], forward=result["forward"])
+            except (ValueError,KeyError,OSError) as exc:
+                account.update(stage="unconfirmed",reason=type(exc).__name__)
+        display(status)
         return 0
     if args.action == "step":
         with pipeline._one_at_a_time(trial_history.root(db) / "watch.lock") as mine:
@@ -194,7 +218,28 @@ def command(args, display):
     ids = args.ids or session_ids(args.session)
     if not ids:
         raise ValueError("No completed strategies for this session")
-    if args.action in ("enroll", "stop"):
+    if args.action=="migrate":
+        from mqlab.evidence_migration import migrate
+        with pipeline._one_at_a_time(data_dir()/"research/run.lock") as mine:
+            if not mine:
+                raise RuntimeError("A research worker is active")
+            with tempfile.TemporaryDirectory(dir=trial_history.root(db)) as work:
+                old, old_temp=os.environ.get("MQLAB_ROUND_CACHE"),tempfile.tempdir
+                os.environ["MQLAB_ROUND_CACHE"]=work
+                tempfile.tempdir=work
+                try:
+                    result=migrate(lab,ids)
+                finally:
+                    tempfile.tempdir=old_temp
+                    if old is None:
+                        os.environ.pop("MQLAB_ROUND_CACHE",None)
+                    else:
+                        os.environ["MQLAB_ROUND_CACHE"]=old
+            shadow.register_accounts(db,ids,pd.Timestamp.now(tz="UTC"))
+            if ledger_sync.configured():
+                trial_history.refresh(db)
+            review(db,ids)
+    elif args.action in ("enroll", "stop"):
         with pipeline._one_at_a_time(trial_history.root(db) / "paper.lock") as mine:
             if not mine:
                 raise ValueError("A paper update is in progress")
@@ -210,6 +255,8 @@ def command(args, display):
                 raise ValueError("Another research worker is active")
             result = audit(lab, ids, args.refresh)
     else:
+        if args.refresh and ledger_sync.configured():
+            trial_history.refresh(db)
         result = review(db, ids)
     display(result)
     return int(bool(result.get("errors")))

@@ -142,7 +142,7 @@ def _judge_once(lab) -> dict[str, Any]:
         _say("3/4  Downloading daily prices from Yahoo (public, no key) ...")
         data = _download(lab, spec)
         _say(f"     {len(data.prices)} daily bars x {data.prices.shape[1]} ETFs. Costs charged: {_cost_line(lab, data)}.")
-        _say("     Backtesting walk-forward and judging (last 15 % of history locked away) ...")
+        _say("     Backtesting walk-forward and judging with a separate locked sample ...")
         result, fresh = workflow.run_hypothesis(lab, idea), True
     seconds = time.monotonic() - started
     _summary(result, fresh, seconds)

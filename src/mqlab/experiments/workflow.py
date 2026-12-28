@@ -5,9 +5,9 @@ This module holds what every idea source shares: the research universes, the det
 inside the registries, and the judge. The LLM-backed proposers are in `proposers.py`.
 
 Judging is built to resist data-mining (`judge_trials`, the one judge for built-in strategies and generated code):
-  * locked holdout: the last 15 % of every sample is never used to choose parameters or to reach a verdict, and is
+  * locked holdout: the final reserved window is never used to choose parameters or to reach a verdict, and is
     never shown to a proposer. It is read once, when an idea is about to be promoted to a forward test;
-  * walk-forward: on the other 85 %, parameters are re-chosen at four successive points using only the data before
+  * walk-forward: on development dates, parameters are re-chosen at four successive points using only the data before
     each point and applied to the block that follows; the verdict is read off those stitched out-of-sample blocks.
     The first point is at 40 % of the development sample or three years, whichever comes first; an idea with a single
     parameter set chooses nothing on data, so it needs only a year of warm-up before its out-of-sample region starts;
@@ -330,6 +330,8 @@ def run_hypothesis(lab, hypothesis: dict[str, Any], thresholds: dict[str, Any] |
     """Run every trial of one hypothesis, judge it, and write hypothesis + experiments + verdict to the database."""
     th = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     spec = hypothesis["spec"]
+    if thresholds is None:
+        th["adaptive"] = True
     runs = [("buy_and_hold", {})] + [(spec["strategy"], p) for p in _grid(spec["grid"], th["max_grid"])]
     trials = (backtest_trial(name, params, lambda: lab.backtest(
         name, spec["instruments"], spec["start"], spec["end"], spec["interval"], params)) for name, params in runs)
@@ -355,7 +357,10 @@ def sample_plan(n: int, th: dict[str, Any], periods_per_year: float | None = Non
     verdict cannot use. An idea with a single parameter set chooses nothing on data, so it gets only a warm-up of
     `single_setting_warmup_years` (for its indicators' look-back). Without `periods_per_year` the year caps are not
     applied (the holdout boundary, the second value, never depends on them)."""
-    dev_end = n - int(round(n * th["holdout"]))
+    reserved = th.get("power_plan", {}).get("reserved_periods", round(n * th["holdout"]))
+    dev_end = n - int(reserved)
+    if dev_end < 0:
+        raise ValueError("History shorter than the frozen plan")
     first = int(dev_end * th["first_train"])
     if periods_per_year:
         first = min(first, int(th.get("max_first_train_years", DEFAULT_THRESHOLDS["max_first_train_years"]) * periods_per_year))
@@ -467,6 +472,14 @@ def judge_trials(db, hypothesis: dict[str, Any], runs: Iterable[Trial], threshol
     hid, _ = db.add_hypothesis(source=hypothesis["source"], family=hypothesis["family"], market_type=hypothesis["market_type"],
                                title=hypothesis["title"], rationale=hypothesis["rationale"], spec=spec)
     earlier_count = _prior_trials(db, spec["instruments"], exclude_hypothesis=hid)
+    previous = db.latest_verdict(hid)
+    if previous and previous["details"].get("thresholds"):
+        # A retest cannot move a previously observed boundary into an allegedly unseen period.
+        saved = previous["details"]["thresholds"]
+        for key in ("holdout","power_plan"):
+            if key in saved:
+                th[key]=saved[key]
+        th.pop("adaptive", None)
     trials, common = [], dict(instruments=spec["instruments"], interval=spec["interval"], start=spec["start"], end=spec["end"])
     failed_count, last_error = 0, ""
     for trial in runs:
@@ -479,6 +492,14 @@ def judge_trials(db, hypothesis: dict[str, Any], runs: Iterable[Trial], threshol
                 last_error = trial.error
             continue
         ppy, r = res.meta["periods_per_year"], res.returns.iloc[1:]
+        if th.get("adaptive") and "power_plan" not in th and len(r):
+            from mqlab.power import thresholds as planned_thresholds
+            th.update(planned_thresholds(r.index, spec))
+        if "power_plan" in th:
+            plan = th["power_plan"]
+            boundary = pd.Timestamp(plan["first_locked"], tz=r.index.tz)
+            if len(r)-int(r.index.searchsorted(boundary)) != plan["reserved_periods"]:
+                raise ValueError("The data no longer matches the frozen validation window. Use the original dates.")
         # Provisional plan (a grid): whether this idea turns out to have a single parameter set is known only once every
         # attempt is in, and every attempt is recorded as it arrives. Restated below if the final plan differs.
         edges, dev_end = sample_plan(len(r), th, ppy)

@@ -144,7 +144,8 @@ EXAMPLE of the shape, not an idea to copy (once a month, hold the instrument wit
 
 JUDGING = """HOW AN IDEA IS JUDGED. Weights from bar t trade at the close of bar t+1 and pay the venue's fees, spread,
 slippage and market impact, with a cap on the share of each bar's volume; shorts pay borrow, perpetuals pay funding.
-The last 15% of history is locked away. On the rest, parameters are re-chosen walk-forward at four points using
+Declare decisions_per_year (1–252 distinct trading dates expected to change exposure) before testing.
+An adaptive final window is locked away. On the rest, parameters are re-chosen walk-forward at four points using
 only earlier data, and the verdict is read off the stitched out-of-sample blocks. "promising" needs ALL of:
 positive out-of-sample Sharpe after costs; at least 10 trades; a deflated Sharpe ratio of 0.95 or more, counting
 every trial ever run on any of the same assets, from any data source; a positive Sharpe after removing exposure to buy-and-hold of
@@ -359,6 +360,7 @@ def proposal_prompt(memory: dict[str, Any], session: list[dict[str, Any]], effec
                  'Reply with ONLY a JSON object: {"title": string, "reason": string (the mechanism, why it should persist, what '
                  'would falsify it, and enough detail to implement the signal), "universe": an exact universe key, '
                  '"instruments": a non-empty list of exact instrument ids from that universe, or the string "all" for every instrument in it, '
+                 '"decisions_per_year": integer from 1 to 252 (expected distinct trading dates with orders per year), '
                  '"published_effect": a key from the list of '
                  'published effects below, or null}.\n\n' + seed
                  + json.dumps(to_py({"this_session": session, "lab_memory": memory}), separators=(",", ":")))
@@ -385,6 +387,11 @@ def check_proposal(candidate: Any, universes: dict[str, dict[str, Any]], used_ti
         raise ValueError(f'instruments must be "all" or a non-empty list of distinct ids from universe {key}: {shown_instruments(members)}')
     out = {"title": title.strip()[:200], "reason": reason.strip()[:3000], "universe": key, "instruments": list(instruments)}
     effect = candidate.get("published_effect")
+    if "decisions_per_year" in candidate:
+        frequency = candidate["decisions_per_year"]
+        if type(frequency) is not int or not 1 <= frequency <= 252:
+            raise ValueError("Expected decisions_per_year between 1 and 252")
+        out["decisions_per_year"] = frequency
     if effect not in (None, "", "null"):
         if effect not in literature.KEYS:
             raise ValueError(f"published_effect must be null or one of {sorted(literature.KEYS)}")
@@ -413,6 +420,7 @@ def to_hypothesis(proposal: dict[str, Any], universes: dict[str, dict[str, Any]]
     return {"title": proposal["title"], "rationale": proposal["reason"], "source": source, "family": "generated", "market_type": universe["market_type"],
             "spec": {**{k: universe[k] for k in ("interval", "start", "end", "has_funding")}, "strategy": "generated",
                      "universe": proposal["universe"], "instruments": proposal["instruments"], "proposal": proposal["title"], "rationale": proposal["reason"],
+                     **({"decisions_per_year": proposal["decisions_per_year"]} if "decisions_per_year" in proposal else {}),
                      **({"inputs": list(universe["inputs"])} if universe.get("inputs") else {}),     # so the coder knows which keys exist
                      **({"universe_notes": universe_notes(universe)} if universe_notes(universe) else {}),     # and how its columns behave
                      **({"published_effect": proposal["published_effect"],

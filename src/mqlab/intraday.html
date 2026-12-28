@@ -103,7 +103,7 @@ get("verdict").className=r.verdict==="negative"?"down":r.verdict==="promising"?"
 get("dates").textContent="Experiment #"+r.hypothesis_id+"  ·  Out of sample  ·  "+r.start+" to "+r.last+"  ·  "+r.sessions+" trading days";
 get("config").textContent=JSON.stringify(r.config,null,2);
 get("reason").textContent=r.reason;
-get("coverage").textContent=num(r.selected)+" stock selections · "+num(r.risk_halts)+" daily loss triggers · "+num(r.missing_symbols)+" missing stock sessions · "+num(r.missing_held_minutes)+" missing minutes while invested. The final 15% remains sealed.";
+get("coverage").textContent=num(r.selected)+" stock selections · "+num(r.risk_halts)+" daily loss triggers · "+num(r.missing_symbols)+" missing stock sessions · "+num(r.missing_held_minutes)+" missing minutes while invested. The final window remains sealed.";
 for(const [title,value,cls] of [["Net P&L",money(r.net),tone(r.net)],["Net return",pct(r.metrics.total_return)],["Max drawdown",pct(r.drawdown_from_initial_balance)],["Sharpe",r.metrics.sharpe.toFixed(2)],["Round trips",num(r.trades)],["Win rate",r.trades?pct(r.winning/r.trades):"—"]]){
   const card=add(get("stats"),"div","");
   add(card,"small",title);

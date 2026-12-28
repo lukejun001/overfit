@@ -151,7 +151,7 @@ python -m mqlab backtest ts_momentum yahoo:SPY --start 2015-01-01
 Strategies are evaluated using:
 
 - Walk-forward testing with four parameter-selection points
-- A locked 15% holdout, reserved for promotion
+- A locked holdout sized by expected trading frequency, followed by [prospective paper confirmation](docs/GUIDE.md#verification-and-paper-observation)
 - Deflated Sharpe ratio with a minimum threshold of 0.95
 - Returns after removing buy-and-hold exposure
 - Parameter stability across the tested configurations

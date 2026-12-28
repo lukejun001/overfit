@@ -212,10 +212,27 @@ change the hypothesis and rules. Identical settings and dates count once. The le
 - The model doubles spread and slippage in the first half hour and applies 1.5 times in the last
   half hour. These multipliers are assumptions. It charges fees, size-dependent impact and one day
   of modeled short borrow. The benchmark is adjusted SPY. The judge receives daily portfolio returns,
-  including days in cash, with a separate starting balance for the walk-forward period. The original
-  15% holdout stays sealed. The weight-based paper trader cannot replay intraday brackets.
+  including days in cash, with a separate starting balance for the walk-forward period. The final
+  holdout stays sealed. The weight-based paper trader cannot replay intraday brackets.
 
 ## Verification and paper observation
+
+Declare `decisions_per_year` before testing. Count distinct trading dates with an expected
+position change (1–252, default 126). New trials reserve about 15% to 40% of dates, keeping
+whole sessions together. Histories under a year retain the exploratory split. The saved
+`power_plan` reports the first reserved date, the evidence shortfall and the suggested history
+length. A retest preserves the prior split. Avoid changing dates to reclassify seen returns.
+
+```bash
+mqlab verification power --days 504 --decisions-per-year 12 --effect 1 --trials 39
+mqlab verification calibrate --simulations 5000 --seed 1731
+```
+
+The power estimate assumes independent Gaussian daily returns and targets 80% power for the
+specified annual residual Sharpe. It is a planning approximation for one statistical test.
+The standalone command uses a one-sided 2.5% level divided by the trial count. The observer
+uses the stricter calibrated cutoff. Check `forward.power.target_within_schedule` for whether
+the last planned checkpoint could reach that target. A weak signal can remain unresolved.
 
 Use `mqlab verification audit --session ID` after research. It combines local trial metadata with a
 read-only Turso snapshot when configured. The index hashes the assets, rule, parameters and windows
@@ -236,9 +253,27 @@ comparison group matter. These cutoffs are research settings. Qualification expi
 inventory changes, and a configured remote inventory must be refreshed within 24 hours.
 
 The final sealed check requires at least 252 trading dates and 20 distinct trading decision dates,
-positive net performance and positive lower bounds after benchmark exposure. Older trials without
-that evidence are ineligible for automatic promotion. A manual paper observation never upgrades a
-research verdict. Use separate frozen experiments for new data. Do not refit on a failed holdout.
+positive net performance and positive lower bounds after benchmark exposure. Recover missing
+evidence with `mqlab verification migrate --session ID`. It compares the original length,
+return, volatility and drawdown before writing any recovered results. A structurally short
+window requires a separate future validation period. Those dates cannot also count toward
+confirmation. A sufficiently sampled failure remains a failure. Original verdicts are preserved.
+
+The observer records SPY and SHY as market and short Treasury proxies. Only complete,
+consecutive-session returns with same-day closing marks captured 16 minutes to six hours
+after close can count. Recovered history after downtime stays in account records. Use
+`mqlab verification review --session ID --refresh` to refresh the trial index and inspect
+`forward`, the number of eligible days and the next checkpoint.
+
+A paper-eligible rule can become `confirmed` at one, two or four times the minimum window
+(typically 252, 504 and 1,008 sessions). Both net and beta-adjusted returns must pass
+block bootstrap checks and the Newey-West t threshold. A subsequent checkpoint failure
+changes the state to `degraded`. There are no further automatic looks after the last one.
+The cutoff of 4.52 covers up to 39 accounts under the simulated settings, with an analytic
+adjustment for larger groups. Calibration simulates the necessary t screen under three
+Gaussian dependence settings. Its rates describe that screen alone. With the dev and
+NautilusTrader extras installed, run `python -m pytest -qs tests/test_confirmation.py`
+for the full planted trend and noise controls. Paper confirmation cannot guarantee live returns.
 
 For local observation of a completed cohort including failed ideas use these commands.
 
@@ -374,7 +409,7 @@ Every idea goes through the same steps. The constants below are the ones in the 
 
 | Safeguard | Rule |
 | --- | --- |
-| Locked holdout | The last 15% of every sample is not used to choose parameters or reach a verdict, and is never shown to a model. It is read once, at promotion. |
+| Locked holdout | The final window is excluded from parameter selection, idea generation and the initial verdict. It gates qualification after the preceding checks pass. |
 | Walk-forward | 4 folds. Parameters are re-chosen using only earlier data. The first training window is 40% of the development sample, capped at 3 years (1 year for a single parameter set). The verdict comes from the stitched out-of-sample blocks. |
 | Luck adjustment | A deflated Sharpe ratio of at least 0.95. It counts every earlier idea on the same asset. A ticker from Yahoo, Alpaca, Tiingo or Massive is one asset. |
 | Market exposure | The return left after removing buy-and-hold exposure must be positive. A book of up to 10 instruments is also checked against each instrument's own return. |

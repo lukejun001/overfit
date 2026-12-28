@@ -12,7 +12,7 @@ from mqlab.intraday_scan import Rules
 
 def identity(config):
     # A title change must never turn the same trading rule into another experiment.
-    fields = {k: v for k, v in config.items() if k not in ("title", "reason")}
+    fields = {k: v for k, v in config.items() if k not in ("title", "reason","decisions_per_year")}
     if config["engine"] == "proposal":
         fields["reason"] = " ".join(config["reason"].casefold().split())
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
@@ -43,7 +43,9 @@ def enqueue(state, ideas):
             raise ValueError("Each idea needs an available session universe")
         if item.get("engine") == "intraday":
             try:
-                item = asdict(Rules(**item))
+                attributes = dict(item)
+                frequency = attributes.pop("decisions_per_year", None)
+                item = asdict(Rules(**attributes))
             except (TypeError, AttributeError) as exc:
                 raise ValueError("Invalid intraday settings") from exc
         elif item.get("engine") == "proposal" and state.get("coder"):
@@ -51,6 +53,10 @@ def enqueue(state, ideas):
         else:
             raise ValueError("Use intraday rules or a proposal with a configured --coder")
         fingerprint = identity(item)
+        if item["engine"]=="intraday" and frequency is not None:
+            if type(frequency) is not int or not 1 <= frequency <= 252:
+                raise ValueError("Expected decisions_per_year between 1 and 252")
+            item["decisions_per_year"] = frequency
         title = item["title"].casefold().strip()
         if fingerprint in known or title in titles:
             raise ValueError("Duplicate idea: " + item["title"])
